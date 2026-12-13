@@ -540,7 +540,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
               className="rounded-2xl border border-dashed border-[#D4AF37]/25 bg-[#071B15]/45 p-3.5 sm:p-4 flex flex-col items-center justify-center text-center min-h-[104px] sm:min-h-[168px] gap-2"
             >
               <span className="text-sm font-medium text-[#A7BDB3]">
-                Place libre pour un ami
+                Place libre · Le Triangle
               </span>
               <button
                 type="button"
@@ -556,13 +556,13 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
       </main>
 
       {/* Bottom Action Dock */}
-      <footer className="sticky bottom-0 z-20 border-t border-[#D4AF37]/25 bg-[#061913]/95 px-3 sm:px-6 py-3">
+      <footer className="sticky bottom-0 z-20 border-t border-[#D4AF37]/25 bg-[#061913]/95 px-3 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="max-w-4xl mx-auto">
           {room.phase === 'betting' && me && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
               {!me.betConfirmed ? (
                 <>
-                  <div className="flex items-center gap-2 flex-wrap justify-center">
+                  <div className="flex items-center justify-center gap-2 sm:gap-2.5 w-full sm:w-auto">
                     {CHIP_VALUES.map((chip) => {
                       const disabled = me.balance - me.pendingBet < chip;
                       return (
@@ -572,12 +572,15 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                           disabled={disabled}
                           onClick={() => handleAddChip(chip)}
                           aria-label={`Ajouter ${chip} jetons`}
-                          className={`w-12 h-12 rounded-full border-2 border-dashed font-mono-num text-xs font-bold shadow-md transition-transform active:scale-95 disabled:opacity-35 cursor-pointer ${CHIP_STYLES[chip]}`}
+                          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-dashed font-mono-num text-xs font-bold shadow-md transition-transform active:scale-95 disabled:opacity-35 cursor-pointer shrink-0 ${CHIP_STYLES[chip]}`}
                         >
                           {chip}
                         </button>
                       );
                     })}
+                  </div>
+
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-center">
                     <button
                       type="button"
                       onClick={() => onSetBet(0)}
@@ -597,22 +600,19 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                     >
                       Tapis
                     </button>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 w-full sm:w-auto justify-center">
                     <button
                       type="button"
                       disabled={me.pendingBet < room.settings.minBet}
                       onClick={onConfirmBet}
-                      className="flex-1 sm:flex-none min-h-[48px] px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] disabled:opacity-40 text-[#071D15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[48px] px-4 sm:px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] disabled:opacity-40 text-[#071D15] font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      Valider la mise ({me.pendingBet})
+                      Valider ({me.pendingBet})
                     </button>
                     {me.isHost && someoneHasBet && room.players.length > 1 && (
                       <button
                         type="button"
                         onClick={onDealRound}
-                        className="min-h-[48px] px-4 rounded-xl border border-[#D4AF37]/40 bg-[#11392B] hover:bg-[#174B39] text-[#FFF8E1] font-semibold text-xs cursor-pointer whitespace-nowrap"
+                        className="min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 rounded-xl border border-[#D4AF37]/40 bg-[#11392B] hover:bg-[#174B39] text-[#FFF8E1] font-semibold text-xs cursor-pointer whitespace-nowrap"
                       >
                         Distribuer
                       </button>

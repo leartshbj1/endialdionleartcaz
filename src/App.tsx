@@ -52,7 +52,7 @@ export default function App() {
     if (autostart && connected && !roomState && !autostartFiredRef.current) {
       autostartFiredRef.current = true;
       createRoom(
-        'Hôte',
+        'Leart',
         {
           startingBalance: 1000,
           minBet: 25,

@@ -141,7 +141,7 @@ export class BlackjackRoomManager {
       shoe,
       shoeTotal: shoe.length,
       activePlayerId: null,
-      lastActionText: `${host.name} a ouvert la table.`,
+      lastActionText: `${host.name} a ouvert la table du Triangle.`,
       updatedAt: Date.now(),
     };
 

@@ -177,9 +177,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         aria-hidden="true"
       />
 
-      <header className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 py-4 max-w-6xl w-full mx-auto">
-        <div className="flex items-center gap-3 shrink-0">
-          <SalonEmblem className="w-9 h-9" />
+      <header className="relative z-10 flex items-center justify-between gap-4 px-4 sm:px-8 py-3 sm:py-4 max-w-6xl w-full mx-auto">
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <SalonEmblem className="w-8 h-8 sm:w-9 sm:h-9" />
           <span className="font-display text-lg font-bold tracking-tight text-[#FFFDF8] whitespace-nowrap">
             Salon 21
           </span>
@@ -189,27 +189,25 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 flex items-center justify-center px-5 sm:px-8 py-6">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-8 py-3 sm:py-6">
+        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-12 items-center">
           {/* Left Hero Showcase */}
-          <section className="lg:col-span-6 space-y-6 text-center lg:text-left">
-            <div className="flex items-center justify-center lg:justify-start gap-2 text-xs font-medium text-[#D4AF37]">
-              <span>Table privée multijoueur</span>
+          <section className="lg:col-span-6 space-y-2.5 sm:space-y-5 text-center lg:text-left">
+            <div className="flex items-center justify-center lg:justify-start gap-2 text-xs font-semibold text-[#D4AF37] flex-wrap">
+              <span>Le Triangle</span>
               <span aria-hidden="true">·</span>
-              <span>Jetons 100 % simulés</span>
-              <span aria-hidden="true">·</span>
-              <span>Jusqu'à 4 amis</span>
+              <span>Viti · Prishtinë · Ferizaj</span>
             </div>
 
             <h1
-              className="font-display text-4xl sm:text-5xl font-bold text-[#FFFDF8] tracking-tight leading-[1.1]"
+              className="font-display text-3xl sm:text-5xl font-bold text-[#FFFDF8] tracking-tight leading-[1.1]"
               style={{ textWrap: 'balance' }}
             >
-              Blackjack entre amis, sans vrai argent.
+              La table d'Aldion, Endi &amp; Leart.
             </h1>
 
-            <p className="text-base text-[#D6E3DC] max-w-lg mx-auto lg:mx-0 leading-relaxed">
-              Fixez votre solde de départ, envoyez le lien d'invitation à vos deux amis et jouez ensemble en temps réel sur la même table.
+            <p className="text-sm sm:text-base text-[#D6E3DC] max-w-lg mx-auto lg:mx-0 leading-relaxed">
+              Blackjack privé entre nous sans vrai argent : fixez votre solde de départ, envoyez le lien et jouez en direct.
             </p>
 
             <div className="hidden sm:flex items-center justify-center lg:justify-start pt-2">
@@ -274,22 +272,52 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </button>
               </div>
 
-              <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+              <form onSubmit={handleSubmit} className="mt-4 sm:mt-5 space-y-4">
                 <div>
                   <label
                     htmlFor="player-name-input"
                     className="block text-xs font-semibold text-[#D6E3DC] mb-1.5"
                   >
-                    Votre pseudo
+                    Qui joue ?
                   </label>
+                  <div className="grid grid-cols-3 gap-2 mb-2">
+                    {[
+                      { name: 'Leart', city: 'Viti' },
+                      { name: 'Endi', city: 'Prishtinë' },
+                      { name: 'Aldion', city: 'Ferizaj' },
+                    ].map((member) => {
+                      const active = playerName.trim().toLowerCase() === member.name.toLowerCase();
+                      return (
+                        <button
+                          key={member.name}
+                          type="button"
+                          onClick={() => setPlayerName(member.name)}
+                          className={`min-h-[44px] rounded-xl px-2 py-1.5 border text-center transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#D4AF37] text-[#071D15] border-[#D4AF37]'
+                              : 'bg-[#061712] text-[#FFFDF8] border-white/12 hover:border-[#D4AF37]/50'
+                          }`}
+                        >
+                          <div className="text-xs font-bold leading-tight">{member.name}</div>
+                          <div
+                            className={`text-[10px] leading-tight mt-0.5 ${
+                              active ? 'text-[#071D15]/80 font-semibold' : 'text-[#8DA99D]'
+                            }`}
+                          >
+                            {member.city}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                   <input
                     id="player-name-input"
                     type="text"
                     maxLength={20}
                     value={playerName}
                     onChange={(e) => setPlayerName(e.target.value)}
-                    placeholder="Ex : Lucas, Amine, Sami..."
-                    className="w-full min-h-[46px] rounded-xl bg-[#061712] border border-white/15 px-3.5 text-sm text-white placeholder:text-[#6C887D] focus:outline-none focus:border-[#D4AF37]"
+                    placeholder="Ou saisissez un autre pseudo..."
+                    className="w-full min-h-[46px] rounded-xl bg-[#061712] border border-white/15 px-3.5 text-base sm:text-sm text-white placeholder:text-[#6C887D] focus:outline-none focus:border-[#D4AF37]"
                   />
                 </div>
 
@@ -321,12 +349,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <input
                         id="starting-balance-input"
                         type="number"
+                        inputMode="numeric"
                         min={100}
                         max={1000000}
                         step={50}
                         value={startingBalance}
                         onChange={(e) => setStartingBalance(Number(e.target.value))}
-                        className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3.5 text-sm font-mono-num text-white focus:outline-none focus:border-[#D4AF37]"
+                        className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3.5 text-base sm:text-sm font-mono-num text-white focus:outline-none focus:border-[#D4AF37]"
                       />
                     </div>
 
@@ -342,7 +371,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           id="min-bet-select"
                           value={minBet}
                           onChange={(e) => setMinBet(Number(e.target.value))}
-                          className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3 text-sm font-mono-num text-white focus:outline-none focus:border-[#D4AF37]"
+                          className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3 text-base sm:text-sm font-mono-num text-white focus:outline-none focus:border-[#D4AF37]"
                         >
                           {MIN_BET_OPTIONS.map((v) => (
                             <option key={v} value={v}>
@@ -363,10 +392,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           id="max-players-select"
                           value={maxPlayers}
                           onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                          className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+                          className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3 text-base sm:text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                         >
                           <option value={2}>2 joueurs</option>
-                          <option value={3}>3 joueurs (vous + 2 amis)</option>
+                          <option value={3}>3 · Le Triangle</option>
                           <option value={4}>4 joueurs</option>
                         </select>
                       </div>
@@ -383,7 +412,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         id="deck-count-select"
                         value={deckCount}
                         onChange={(e) => setDeckCount(Number(e.target.value))}
-                        className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+                        className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3 text-base sm:text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                       >
                         <option value={1}>1 jeu (52 cartes)</option>
                         <option value={4}>4 jeux (208 cartes)</option>
@@ -408,7 +437,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           value={roomInput}
                           onChange={(e) => setRoomInput(e.target.value)}
                           placeholder="Collez le lien ou entrez le code (ex : A4K9P2)"
-                          className="w-full min-h-[46px] rounded-xl bg-[#061712] border border-white/15 pl-10 pr-3.5 text-sm font-mono-num text-white placeholder:text-[#6C887D] focus:outline-none focus:border-[#D4AF37]"
+                          className="w-full min-h-[46px] rounded-xl bg-[#061712] border border-white/15 pl-10 pr-3.5 text-base sm:text-sm font-mono-num text-white placeholder:text-[#6C887D] focus:outline-none focus:border-[#D4AF37]"
                         />
                       </div>
                     </div>
@@ -451,6 +480,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <input
                         id="join-balance-input"
                         type="number"
+                        inputMode="numeric"
                         min={100}
                         max={1000000}
                         step={50}
@@ -461,7 +491,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             ? `${preview.settings.startingBalance} (défaut de la table)`
                             : 'Par défaut celui de la table'
                         }
-                        className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3.5 text-sm font-mono-num text-white placeholder:text-[#6C887D] focus:outline-none focus:border-[#D4AF37]"
+                        className="w-full min-h-[44px] rounded-xl bg-[#061712] border border-white/15 px-3.5 text-base sm:text-sm font-mono-num text-white placeholder:text-[#6C887D] focus:outline-none focus:border-[#D4AF37]"
                       />
                     </div>
                   </>
@@ -485,7 +515,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   {!connected
                     ? 'Connexion au serveur...'
                     : mode === 'create'
-                    ? 'Créer la table et inviter mes amis'
+                    ? 'Ouvrir la table du Triangle'
                     : 'Rejoindre la table'}
                   {connected && <ArrowRight className="w-4 h-4" />}
                 </button>
@@ -496,7 +526,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </main>
 
       <footer className="relative z-10 px-5 py-3 text-center text-xs text-[#88A397]">
-        Jeu amical entre proches · Aucun achat ni argent réel impliqué
+        Aldion · Endi · Leart — Triangle Viti, Prishtinë &amp; Ferizaj · Jetons 100 % simulés
       </footer>
     </div>
   );
