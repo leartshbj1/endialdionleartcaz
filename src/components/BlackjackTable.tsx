@@ -1,0 +1,726 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Coins,
+  HelpCircle,
+  Link2,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  canDoubleHand,
+  canSplitHand,
+  evaluateHand,
+} from '../shared/blackjack';
+import type { HandOutcome, PlayerSeat, RoomState } from '../shared/types';
+import { soundFX } from '../utils/sound';
+import { PlayingCard } from './PlayingCard';
+import { PWAInstallButton } from './PWAInstallButton';
+import { RulesModal } from './RulesModal';
+import { SalonEmblem } from './SalonEmblem';
+
+interface BlackjackTableProps {
+  room: RoomState;
+  playerId: string;
+  error: string | null;
+  onClearError: () => void;
+  onLeave: () => void;
+  onUpdateBalance: (amount: number) => void;
+  onSetBet: (amount: number) => void;
+  onConfirmBet: () => void;
+  onDealRound: () => void;
+  onAction: (action: 'hit' | 'stand' | 'double' | 'split') => void;
+  onNextRound: () => void;
+  onRebuy: (amount?: number) => void;
+}
+
+const CHIP_VALUES = [10, 25, 50, 100, 500];
+
+const CHIP_STYLES: Record<number, string> = {
+  10: 'bg-[#1E3A8A] border-[#93C5FD] text-white',
+  25: 'bg-[#14532D] border-[#86EFAC] text-white',
+  50: 'bg-[#991B1B] border-[#FCA5A5] text-white',
+  100: 'bg-[#1F2937] border-[#D4AF37] text-[#FDE68A]',
+  500: 'bg-[#581C87] border-[#E9D5FF] text-white',
+};
+
+const OUTCOME_LABELS: Record<HandOutcome, { text: string; tone: string }> = {
+  pending: { text: '', tone: '' },
+  blackjack: { text: 'Blackjack !', tone: 'text-[#FDE68A]' },
+  win: { text: 'Gagné', tone: 'text-emerald-300' },
+  push: { text: 'Égalité', tone: 'text-[#D6E3DC]' },
+  lose: { text: 'Perdu', tone: 'text-red-300' },
+  bust: { text: 'Dépassé 21', tone: 'text-red-300' },
+};
+
+export const BlackjackTable: React.FC<BlackjackTableProps> = ({
+  room,
+  playerId,
+  error,
+  onClearError,
+  onLeave,
+  onUpdateBalance,
+  onSetBet,
+  onConfirmBet,
+  onDealRound,
+  onAction,
+  onNextRound,
+  onRebuy,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [showInviteBox, setShowInviteBox] = useState(false);
+  const [showRules, setShowRules] = useState(false);
+  const [muted, setMuted] = useState(() => soundFX.isMuted());
+  const [editingBalance, setEditingBalance] = useState(false);
+  const [balanceDraft, setBalanceDraft] = useState('');
+
+  const me = room.players.find((p) => p.id === playerId) || null;
+  const inviteUrl = useMemo(() => {
+    if (typeof window === 'undefined') return `?room=${room.code}`;
+    return `${window.location.origin}/?room=${room.code}`;
+  }, [room.code]);
+
+  const prevPhaseRef = useRef(room.phase);
+  const prevDealerCountRef = useRef(room.dealerCards.length);
+
+  useEffect(() => {
+    if (room.dealerCards.length > prevDealerCountRef.current) {
+      soundFX.playCard();
+    }
+    prevDealerCountRef.current = room.dealerCards.length;
+
+    if (prevPhaseRef.current !== 'settled' && room.phase === 'settled' && me) {
+      const wonAny = me.hands.some(
+        (h) => h.outcome === 'win' || h.outcome === 'blackjack'
+      );
+      const lostAll =
+        me.hands.length > 0 &&
+        me.hands.every((h) => h.outcome === 'lose' || h.outcome === 'bust');
+      if (wonAny) soundFX.playWin();
+      else if (lostAll) soundFX.playBust();
+    }
+    prevPhaseRef.current = room.phase;
+  }, [room.phase, room.dealerCards.length, me]);
+
+  const copyInviteLink = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(inviteUrl);
+      } else {
+        setShowInviteBox(true);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      setShowInviteBox(true);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    soundFX.setMuted(next);
+    setMuted(next);
+  };
+
+  const isMyTurn =
+    room.phase === 'player_turns' && room.activePlayerId === playerId;
+  const activeHand =
+    me && me.hands[me.activeHandIndex] ? me.hands[me.activeHandIndex] : null;
+
+  const canDouble =
+    Boolean(isMyTurn && me && activeHand && canDoubleHand(activeHand, me.balance));
+  const canSplit =
+    Boolean(
+      isMyTurn &&
+        me &&
+        canSplitHand(me.hands, me.activeHandIndex, me.balance)
+    );
+
+  const someoneHasBet = room.players.some(
+    (p) => p.betConfirmed || p.pendingBet >= room.settings.minBet
+  );
+
+  const emptySeatCount = Math.max(0, room.settings.maxPlayers - room.players.length);
+
+  const seatsGridCols =
+    room.settings.maxPlayers <= 2
+      ? 'md:grid-cols-2 max-w-3xl'
+      : room.settings.maxPlayers === 3
+      ? 'md:grid-cols-3 max-w-5xl'
+      : 'md:grid-cols-2 lg:grid-cols-4 max-w-6xl';
+
+  const handleSaveBalance = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Math.floor(Number(balanceDraft));
+    if (Number.isFinite(val) && val >= 100) {
+      onUpdateBalance(val);
+      setEditingBalance(false);
+    }
+  };
+
+  const handleAddChip = (chip: number) => {
+    if (!me || me.betConfirmed) return;
+    const next = Math.min(me.balance, me.pendingBet + chip);
+    if (next !== me.pendingBet) {
+      soundFX.playChip();
+      onSetBet(next);
+    }
+  };
+
+  return (
+    <div className="relative min-h-dvh w-full flex flex-col justify-between overflow-x-hidden">
+      <div
+        className="fixed inset-0 bg-cover bg-center pointer-events-none"
+        style={{
+          backgroundImage:
+            "url('/src/assets/images/game_card_table_felt_1797193047876.jpg')",
+        }}
+        aria-hidden="true"
+      />
+      <div
+        className="fixed inset-0 bg-gradient-to-b from-[#061A14]/78 via-[#072219]/68 to-[#05140F]/92 pointer-events-none"
+        aria-hidden="true"
+      />
+
+      {/* Compact Top Perimeter Bar */}
+      <header className="relative z-20 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 border-b border-[#D4AF37]/20 bg-[#061913]/90">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <SalonEmblem className="w-8 h-8 shrink-0" />
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
+            <span className="hidden sm:inline font-display font-bold text-[#FFFDF8] whitespace-nowrap">
+              Salon 21
+            </span>
+            <span className="hidden sm:inline text-[#78968A]" aria-hidden="true">·</span>
+            <span className="font-mono-num text-[#E5C158] font-bold tracking-wide whitespace-nowrap">
+              {room.code}
+            </span>
+            <span className="hidden md:inline text-[#78968A]" aria-hidden="true">·</span>
+            <span className="hidden md:inline text-[#B8CCC3] whitespace-nowrap">
+              Manche {room.roundNumber}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void copyInviteLink()}
+            className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#144333] hover:bg-[#19533F] border border-[#D4AF37]/35 text-[#FFF8E1] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {copied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+                <span className="hidden sm:inline">Lien copié</span>
+              </>
+            ) : (
+              <>
+                <Link2 className="w-3.5 h-3.5 text-[#E5C158]" />
+                <span>Inviter ({room.players.length}/{room.settings.maxPlayers})</span>
+              </>
+            )}
+          </button>
+
+          <PWAInstallButton />
+
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? 'Activer le son' : 'Couper le son'}
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowRules(true)}
+            aria-label="Afficher les règles du jeu"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onLeave}
+            aria-label="Quitter la table"
+            className="min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-red-950/60 hover:border-red-400/40 text-[#D6E3DC] hover:text-red-200 text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden md:inline">Quitter</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Optional fallback invite box if clipboard wasn't available */}
+      {showInviteBox && (
+        <div className="relative z-20 mx-auto mt-2 max-w-lg w-[92%] rounded-xl bg-[#0A221A] border border-[#D4AF37]/40 p-3 flex items-center gap-2 text-xs">
+          <input
+            type="text"
+            readOnly
+            value={inviteUrl}
+            aria-label="Lien d'invitation"
+            onFocus={(e) => e.target.select()}
+            className="flex-1 bg-[#061712] border border-white/15 rounded-lg px-2.5 py-1.5 font-mono-num text-[#FFF8E1]"
+          />
+          <button
+            type="button"
+            onClick={() => setShowInviteBox(false)}
+            className="px-3 py-1.5 rounded-lg bg-white/10 text-white font-medium cursor-pointer"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* Main Felt Playfield */}
+      <main className="relative z-10 flex-1 flex flex-col justify-between items-center px-3 sm:px-6 py-3 sm:py-6 gap-3 sm:gap-4 max-w-6xl w-full mx-auto">
+        {/* Dealer Zone */}
+        <section
+          aria-label="Main du croupier"
+          className="flex flex-col items-center justify-center min-h-[112px] sm:min-h-[154px]"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#D6E3DC] mb-2.5">
+            <span>Croupier</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num text-sm font-bold text-[#FFFDF8]">
+              {room.dealerCards.length > 0 ? room.dealerTotal : '—'}
+            </span>
+            {room.dealerCards.length > 0 &&
+              room.phase === 'settled' &&
+              room.dealerTotal > 21 && (
+                <span className="text-red-300 font-semibold">· Dépassé</span>
+              )}
+          </div>
+
+          {room.dealerCards.length > 0 ? (
+            <div className="flex items-center justify-center">
+              {room.dealerCards.map((card, i) => (
+                <PlayingCard key={`dealer-${i}-${card.rank}-${card.suit}`} card={card} index={i} />
+              ))}
+            </div>
+          ) : (
+            <div className="w-[74px] h-[106px] rounded-xl border border-dashed border-[#D4AF37]/30 flex items-center justify-center text-xs text-[#8DA99D]">
+              Sabot {room.shoeRemaining}
+            </div>
+          )}
+        </section>
+
+        {/* Live Action Status Readout */}
+        <div
+          role="status"
+          aria-live="polite"
+          className="text-center px-4 py-1.5 text-sm font-medium text-[#F5E6B3]"
+        >
+          {room.lastActionText}
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center gap-3 rounded-xl bg-red-950/80 border border-red-400/40 px-4 py-2 text-xs text-red-200"
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={onClearError}
+              className="underline font-semibold cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
+        )}
+
+        {/* Player Seats Grid */}
+        <section
+          aria-label="Joueurs à la table"
+          className={`w-full mx-auto grid grid-cols-1 ${seatsGridCols} gap-3 sm:gap-4`}
+        >
+          {room.players.map((seat: PlayerSeat) => {
+            const isSelf = seat.id === playerId;
+            const isActive =
+              room.phase === 'player_turns' && room.activePlayerId === seat.id;
+
+            return (
+              <article
+                key={seat.id}
+                data-seat-player={seat.name}
+                className={`rounded-2xl p-4 transition-colors border ${
+                  isActive
+                    ? 'bg-[#10382B]/95 border-[#D4AF37] shadow-[0_0_0_1px_rgba(212,175,55,0.45)]'
+                    : isSelf
+                    ? 'bg-[#0B261E]/90 border-[#D4AF37]/40'
+                    : 'bg-[#092019]/85 border-white/12'
+                }`}
+              >
+                {/* Seat Header */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-[#FFFDF8] truncate">
+                      <span className="truncate">{seat.name}</span>
+                      {isSelf && (
+                        <span className="text-xs font-normal text-[#E5C158]">
+                          (Vous)
+                        </span>
+                      )}
+                      {seat.isHost && (
+                        <span className="text-xs font-normal text-[#9BB5AA]">
+                          · Hôte
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[#9BB5AA] mt-0.5 flex items-center gap-1.5">
+                      {!seat.connected ? (
+                        <span className="text-amber-300">Déconnecté</span>
+                      ) : isActive ? (
+                        <span className="text-[#E5C158] font-semibold">
+                          {isSelf ? 'À votre tour' : 'Joue maintenant'}
+                        </span>
+                      ) : room.phase === 'betting' ? (
+                        <span>
+                          {seat.betConfirmed
+                            ? `Mise validée · ${seat.pendingBet}`
+                            : seat.pendingBet > 0
+                            ? `Mise en cours · ${seat.pendingBet}`
+                            : 'Choisit sa mise'}
+                        </span>
+                      ) : (
+                        <span>Assis à la table</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div className="font-mono-num text-sm font-bold text-[#FFFDF8] flex items-center justify-end gap-1">
+                      <Coins className="w-3.5 h-3.5 text-[#E5C158]" />
+                      {seat.balance.toLocaleString('fr-FR')}
+                    </div>
+                    {isSelf &&
+                      room.phase === 'betting' &&
+                      room.roundNumber === 1 &&
+                      !seat.betConfirmed &&
+                      !editingBalance && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBalanceDraft(String(seat.balance));
+                            setEditingBalance(true);
+                          }}
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#E5C158] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          Modifier solde
+                        </button>
+                      )}
+                    {isSelf &&
+                      (room.phase === 'betting' || room.phase === 'settled') &&
+                      seat.balance < room.settings.minBet && (
+                        <button
+                          type="button"
+                          onClick={() => onRebuy(room.settings.startingBalance)}
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:underline font-semibold cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Recharger ({room.settings.startingBalance})
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                {/* Inline starting balance editor before round 1 deal */}
+                {isSelf && editingBalance && room.phase === 'betting' && (
+                  <form
+                    onSubmit={handleSaveBalance}
+                    className="mt-3 flex items-center gap-2"
+                  >
+                    <input
+                      type="number"
+                      min={100}
+                      max={1000000}
+                      step={50}
+                      value={balanceDraft}
+                      onChange={(e) => setBalanceDraft(e.target.value)}
+                      aria-label="Nouveau solde de départ"
+                      className="w-28 min-h-[36px] rounded-lg bg-[#061712] border border-[#D4AF37]/50 px-2.5 text-xs font-mono-num text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[36px] px-3 rounded-lg bg-[#D4AF37] text-[#071D15] text-xs font-bold cursor-pointer"
+                    >
+                      Valider
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingBalance(false)}
+                      className="min-h-[36px] px-2 text-xs text-[#9BB5AA] hover:text-white cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                  </form>
+                )}
+
+                {/* Player Hands */}
+                <div className="mt-4 space-y-3">
+                  {seat.hands.length > 0 ? (
+                    seat.hands.map((hand, handIdx) => {
+                      const evalRes = evaluateHand(hand.cards, hand.isSplitHand);
+                      const isCurrentHand =
+                        isActive && seat.activeHandIndex === handIdx;
+                      const outcomeMeta = OUTCOME_LABELS[hand.outcome];
+
+                      return (
+                        <div
+                          key={`hand-${seat.id}-${handIdx}`}
+                          className={`rounded-xl p-2.5 ${
+                            isCurrentHand && seat.hands.length > 1
+                              ? 'bg-white/10 ring-1 ring-[#D4AF37]'
+                              : 'bg-black/20'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-xs mb-2">
+                            <span className="font-mono-num text-[#E5C158] font-semibold">
+                              Mise {hand.bet}
+                              {hand.isDoubled ? ' (×2)' : ''}
+                            </span>
+                            <span className="font-mono-num font-bold text-[#FFFDF8]">
+                              {evalRes.total}
+                              {evalRes.isSoft && !evalRes.isBlackjack ? ' souple' : ''}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center">
+                            {hand.cards.map((c, ci) => (
+                              <PlayingCard
+                                key={`c-${seat.id}-${handIdx}-${ci}`}
+                                card={c}
+                                index={ci}
+                                compact={seat.hands.length > 1}
+                              />
+                            ))}
+                          </div>
+
+                          {hand.outcome !== 'pending' && (
+                            <div
+                              className={`mt-2 text-xs font-bold ${outcomeMeta.tone} flex items-center justify-between`}
+                            >
+                              <span>{outcomeMeta.text}</span>
+                              {hand.payout > 0 && (
+                                <span className="font-mono-num">
+                                  +{hand.payout.toLocaleString('fr-FR')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="h-[88px] rounded-xl border border-dashed border-white/12 flex flex-col items-center justify-center text-xs text-[#8DA99D]">
+                      {seat.pendingBet > 0 ? (
+                        <span className="font-mono-num text-sm font-bold text-[#E5C158]">
+                          Mise : {seat.pendingBet} jetons
+                        </span>
+                      ) : (
+                        <span>En attente de mise</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+
+          {/* Empty Seats for Friends */}
+          {Array.from({ length: emptySeatCount }).map((_, idx) => (
+            <div
+              key={`empty-seat-${idx}`}
+              className="rounded-2xl border border-dashed border-[#D4AF37]/25 bg-[#071B15]/45 p-3.5 sm:p-4 flex flex-col items-center justify-center text-center min-h-[104px] sm:min-h-[168px] gap-2"
+            >
+              <span className="text-sm font-medium text-[#A7BDB3]">
+                Place libre pour un ami
+              </span>
+              <button
+                type="button"
+                onClick={() => void copyInviteLink()}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-semibold text-[#F5E6B3] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Copier le lien d'invitation
+              </button>
+            </div>
+          ))}
+        </section>
+      </main>
+
+      {/* Bottom Action Dock */}
+      <footer className="sticky bottom-0 z-20 border-t border-[#D4AF37]/25 bg-[#061913]/95 px-3 sm:px-6 py-3">
+        <div className="max-w-4xl mx-auto">
+          {room.phase === 'betting' && me && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              {!me.betConfirmed ? (
+                <>
+                  <div className="flex items-center gap-2 flex-wrap justify-center">
+                    {CHIP_VALUES.map((chip) => {
+                      const disabled = me.balance - me.pendingBet < chip;
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => handleAddChip(chip)}
+                          aria-label={`Ajouter ${chip} jetons`}
+                          className={`w-12 h-12 rounded-full border-2 border-dashed font-mono-num text-xs font-bold shadow-md transition-transform active:scale-95 disabled:opacity-35 cursor-pointer ${CHIP_STYLES[chip]}`}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => onSetBet(0)}
+                      disabled={me.pendingBet === 0}
+                      className="min-h-[44px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold text-[#D6E3DC] cursor-pointer whitespace-nowrap"
+                    >
+                      Effacer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playChip();
+                        onSetBet(me.balance);
+                      }}
+                      disabled={me.balance < room.settings.minBet}
+                      className="min-h-[44px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold text-[#E5C158] cursor-pointer whitespace-nowrap"
+                    >
+                      Tapis
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 w-full sm:w-auto justify-center">
+                    <button
+                      type="button"
+                      disabled={me.pendingBet < room.settings.minBet}
+                      onClick={onConfirmBet}
+                      className="flex-1 sm:flex-none min-h-[48px] px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] disabled:opacity-40 text-[#071D15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Valider la mise ({me.pendingBet})
+                    </button>
+                    {me.isHost && someoneHasBet && room.players.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={onDealRound}
+                        className="min-h-[48px] px-4 rounded-xl border border-[#D4AF37]/40 bg-[#11392B] hover:bg-[#174B39] text-[#FFF8E1] font-semibold text-xs cursor-pointer whitespace-nowrap"
+                      >
+                        Distribuer
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <p className="text-sm text-[#D6E3DC]">
+                    Mise validée (<strong className="font-mono-num text-[#E5C158]">{me.pendingBet}</strong>) · En attente des autres joueurs...
+                  </p>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onSetBet(me.pendingBet)}
+                      className="min-h-[44px] px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Modifier ma mise
+                    </button>
+                    {me.isHost && (
+                      <button
+                        type="button"
+                        onClick={onDealRound}
+                        className="min-h-[44px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        Distribuer maintenant
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {room.phase === 'player_turns' && (
+            <div className="flex items-center justify-center gap-2.5 flex-wrap">
+              {isMyTurn ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onAction('hit')}
+                    className="min-h-[48px] min-w-[108px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Tirer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAction('stand')}
+                    className="min-h-[48px] min-w-[108px] px-5 rounded-xl bg-[#144333] hover:bg-[#1A5641] border border-white/15 text-[#FFFDF8] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Rester
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canDouble}
+                    onClick={() => onAction('double')}
+                    className="min-h-[48px] min-w-[108px] px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Doubler
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSplit}
+                    onClick={() => onAction('split')}
+                    className="min-h-[48px] min-w-[108px] px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Séparer
+                  </button>
+                </>
+              ) : (
+                <p className="py-2.5 text-sm text-[#D6E3DC]">
+                  En attente de{' '}
+                  <strong className="text-[#E5C158]">
+                    {room.players.find((p) => p.id === room.activePlayerId)?.name ||
+                      'un joueur'}
+                  </strong>
+                  ...
+                </p>
+              )}
+            </div>
+          )}
+
+          {room.phase === 'settled' && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-sm text-[#D6E3DC] text-center sm:text-left">
+                Manche terminée · Solde actuel :{' '}
+                <strong className="font-mono-num text-[#FFFDF8]">
+                  {me ? me.balance.toLocaleString('fr-FR') : 0} jetons
+                </strong>
+              </div>
+              <button
+                type="button"
+                onClick={onNextRound}
+                className="w-full sm:w-auto min-h-[48px] px-7 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Manche suivante
+              </button>
+            </div>
+          )}
+        </div>
+      </footer>
+
+      <RulesModal
+        open={showRules}
+        onClose={() => setShowRules(false)}
+        minBet={room.settings.minBet}
+        deckCount={room.settings.deckCount}
+      />
+    </div>
+  );
+};

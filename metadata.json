@@ -1,0 +1,6 @@
+{
+  "name": "Salon 21",
+  "description": "Table de Blackjack privée en temps réel entre amis avec argent simulé, lien d'invitation et application PWA installable.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
