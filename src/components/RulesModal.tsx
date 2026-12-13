@@ -25,7 +25,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
       <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#0B241C] border border-[#D4AF37]/30 p-5 sm:p-6 text-[#F5F2EB] shadow-2xl">
         <div className="flex items-center justify-between gap-4">
           <h2 id="rules-modal-title" className="font-display text-xl font-semibold">
-            Règles &amp; Gains du Salon 21
+            Règles &amp; Gains d'Albanian Caz
           </h2>
           <button
             type="button"

@@ -361,7 +361,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
           <SalonEmblem className="w-8 h-8 shrink-0" />
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
             <span className="hidden sm:inline font-display font-bold text-[#FFFDF8] whitespace-nowrap">
-              Salon 21
+              Albanian Caz
             </span>
             <span className="hidden sm:inline text-[#78968A]" aria-hidden="true">
               ·

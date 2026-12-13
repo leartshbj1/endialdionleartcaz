@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'Salon 21 — Blackjack entre amis',
-          short_name: 'Salon 21',
+          name: 'Albanian Caz — Blackjack entre amis',
+          short_name: 'Albanian Caz',
           description:
             "Table de Blackjack privée en temps réel entre amis avec jetons simulés et lien d'invitation.",
           theme_color: '#07241B',

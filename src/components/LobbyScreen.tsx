@@ -217,7 +217,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
           <SalonEmblem className="w-8 h-8 sm:w-9 sm:h-9" />
           <span className="font-display text-lg font-bold tracking-tight text-[#FFFDF8] whitespace-nowrap">
-            Salon 21
+            Albanian Caz
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">

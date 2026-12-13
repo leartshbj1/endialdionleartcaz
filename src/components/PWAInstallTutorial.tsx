@@ -90,7 +90,7 @@ export const PWAInstallTutorial: React.FC = () => {
         </div>
 
         <p className="mt-4 text-sm text-[#D6E3DC] leading-relaxed">
-          Installez <strong>Salon 21</strong> sur votre téléphone pour ouvrir la table
+          Installez <strong>Albanian Caz</strong> sur votre téléphone pour ouvrir la table
           en un geste, sans barre de navigateur.
         </p>
 
