@@ -101,7 +101,8 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+        ws: { server },
+        hmr: process.env.DISABLE_HMR !== 'true',
       },
       appType: 'spa',
     });
@@ -129,8 +130,6 @@ async function startServer() {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
-    } else if (process.env.DISABLE_HMR === 'true') {
-      socket.destroy();
     }
   });
 

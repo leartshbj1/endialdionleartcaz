@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Link2, SlidersHorizontal, User as UserIcon, Users } from 'lucide-react';
+import { ArrowRight, Link2, SlidersHorizontal, User as UserIcon, Users, Volume2, VolumeX } from 'lucide-react';
 import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import type { DealerRule, RoomPreview, RoomSettings } from '../shared/types';
+import { soundFX } from '../utils/sound';
 import { SalonEmblem } from './SalonEmblem';
 import { PlayingCard } from './PlayingCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -92,6 +93,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [joinCustomBalance, setJoinCustomBalance] = useState<string>('');
   const [preview, setPreview] = useState<RoomPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [muted, setMuted] = useState(() => soundFX.isMuted());
+
+  useEffect(() => {
+    return soundFX.subscribeMute(setMuted);
+  }, []);
 
   useEffect(() => {
     if (profile?.displayName && !playerName.trim()) {
@@ -193,7 +199,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const submitDisabled = !connected || joining;
 
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden flex flex-col justify-between">
+    <div className="relative min-h-dvh w-full overflow-x-clip flex flex-col justify-between">
       <div
         className="fixed inset-0 bg-cover bg-center pointer-events-none"
         style={{
@@ -215,6 +221,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMuted(soundFX.toggleMuted())}
+            aria-label={muted ? 'Activer le son' : 'Couper le son'}
+            aria-pressed={muted}
+            className={`min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center rounded-lg border text-xs font-semibold cursor-pointer ${
+              muted
+                ? 'border-red-400/35 bg-red-950/40 text-red-200 hover:bg-red-950/60'
+                : 'border-white/12 bg-white/5 hover:bg-white/10 text-[#D6E3DC]'
+            }`}
+          >
+            {muted ? (
+              <VolumeX className="w-4 h-4" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#E5C158]" />
+            )}
+          </button>
           <button
             type="button"
             onClick={onOpenUserMenu}

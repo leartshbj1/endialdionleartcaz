@@ -74,16 +74,33 @@ const OUTCOME_LABELS: Record<HandOutcome, { text: string; tone: string }> = {
   surrender: { text: 'Abandon (1/2)', tone: 'text-amber-300' },
 };
 
-function nextSideBetAmount(
-  current: number,
-  maxAllowed: number
-): number {
+function nextSideBetAmount(current: number, maxAllowed: number): number {
   const idx = SIDE_BET_STEPS.indexOf(current);
   for (let offset = 1; offset <= SIDE_BET_STEPS.length; offset++) {
     const candidate = SIDE_BET_STEPS[(idx + offset) % SIDE_BET_STEPS.length];
     if (candidate <= maxAllowed) return candidate;
   }
   return 0;
+}
+
+function getSeatArcOffset(index: number, totalSeats: number): string {
+  if (totalSeats === 3) {
+    if (index === 1) return 'md:translate-y-4';
+    return 'md:-translate-y-3';
+  }
+  if (totalSeats === 4) {
+    if (index === 1 || index === 2) return 'lg:translate-y-4';
+    return 'lg:-translate-y-3';
+  }
+  return '';
+}
+
+function getChipDiscStyle(amount: number): string {
+  if (amount >= 500) return 'bg-[#581C87] border-[#E9D5FF] text-white';
+  if (amount >= 100) return 'bg-[#1F2937] border-[#D4AF37] text-[#FDE68A]';
+  if (amount >= 50) return 'bg-[#991B1B] border-[#FCA5A5] text-white';
+  if (amount >= 25) return 'bg-[#14532D] border-[#86EFAC] text-white';
+  return 'bg-[#1E3A8A] border-[#93C5FD] text-white';
 }
 
 export const BlackjackTable: React.FC<BlackjackTableProps> = ({
@@ -120,28 +137,72 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
     return `${window.location.origin}/?room=${room.code}`;
   }, [room.code]);
 
+  const totalTableCards =
+    room.dealerCards.length +
+    room.players.reduce(
+      (sum, seat) =>
+        sum + seat.hands.reduce((hSum, hand) => hSum + hand.cards.length, 0),
+      0
+    );
+  const dealerHasHidden = room.dealerCards.some((c) => c.hidden);
+
   const prevPhaseRef = useRef(room.phase);
-  const prevDealerCountRef = useRef(room.dealerCards.length);
+  const prevTotalCardsRef = useRef(totalTableCards);
+  const prevDealerHadHiddenRef = useRef(dealerHasHidden);
   const syncedRoundRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (room.dealerCards.length > prevDealerCountRef.current) {
-      soundFX.playCard();
+    return soundFX.subscribeMute(setMuted);
+  }, []);
+
+  useEffect(() => {
+    if (totalTableCards > prevTotalCardsRef.current) {
+      const added = totalTableCards - prevTotalCardsRef.current;
+      if (added >= 3) {
+        soundFX.playDealBurst(added);
+      } else {
+        soundFX.playCard();
+      }
+    } else if (
+      prevDealerHadHiddenRef.current &&
+      !dealerHasHidden &&
+      room.dealerCards.length > 0
+    ) {
+      soundFX.playCardFlip();
     }
-    prevDealerCountRef.current = room.dealerCards.length;
+
+    prevTotalCardsRef.current = totalTableCards;
+    prevDealerHadHiddenRef.current = dealerHasHidden;
 
     if (prevPhaseRef.current !== 'settled' && room.phase === 'settled' && me) {
-      const wonAny = me.hands.some(
-        (h) => h.outcome === 'win' || h.outcome === 'blackjack'
+      const hasBlackjack = me.hands.some((h) => h.outcome === 'blackjack');
+      const wonMain = me.hands.some((h) => h.outcome === 'win');
+      const wonSide = Boolean(
+        me.sideBets.perfectPairsResult?.won ||
+          me.sideBets.twentyOnePlusThreeResult?.won ||
+          (me.insurancePayout || 0) > 0
       );
-      const lostAll =
-        me.hands.length > 0 &&
-        me.hands.every((h) => h.outcome === 'lose' || h.outcome === 'bust');
-      if (wonAny) soundFX.playWin();
-      else if (lostAll) soundFX.playBust();
+      const allPush =
+        me.hands.length > 0 && me.hands.every((h) => h.outcome === 'push');
+
+      if (hasBlackjack) {
+        soundFX.playBlackjack();
+      } else if (wonMain || wonSide) {
+        soundFX.playWin();
+      } else if (allPush) {
+        soundFX.playPush();
+      } else if (me.hands.length > 0) {
+        soundFX.playBust();
+      }
     }
     prevPhaseRef.current = room.phase;
-  }, [room.phase, room.dealerCards.length, me]);
+  }, [
+    dealerHasHidden,
+    me,
+    room.dealerCards.length,
+    room.phase,
+    totalTableCards,
+  ]);
 
   // Persist settled round to Firestore user profile when signed in
   useEffect(() => {
@@ -176,8 +237,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
   };
 
   const toggleMute = () => {
-    const next = !muted;
-    soundFX.setMuted(next);
+    const next = soundFX.toggleMuted();
     setMuted(next);
   };
 
@@ -211,11 +271,12 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
     0,
     room.settings.maxPlayers - room.players.length
   );
+  const totalDisplayedSeats = room.players.length + emptySeatCount;
 
   const seatsGridCols =
-    room.settings.maxPlayers <= 2
-      ? 'md:grid-cols-2 max-w-3xl'
-      : room.settings.maxPlayers === 3
+    totalDisplayedSeats <= 2
+      ? 'md:grid-cols-2 max-w-4xl'
+      : totalDisplayedSeats === 3
       ? 'md:grid-cols-3 max-w-5xl'
       : 'md:grid-cols-2 lg:grid-cols-4 max-w-6xl';
 
@@ -223,6 +284,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
     e.preventDefault();
     const val = Math.floor(Number(balanceDraft));
     if (Number.isFinite(val) && val >= 100) {
+      soundFX.playChip();
       onUpdateBalance(val);
       setEditingBalance(false);
     }
@@ -274,10 +336,14 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
     (p) => p.hands.length > 0 && !p.connected && p.insuranceDecision === 'pending'
   );
 
+  const feltArcText = `BLACKJACK PAIE 3 POUR 2 · CROUPIER ${
+    room.settings.dealerRule === 'S17' ? 'RESTE À 17' : 'TIRE SUR 17 SOUPLE'
+  } · ASSURANCE 2 POUR 1`;
+
   return (
-    <div className="relative min-h-dvh w-full flex flex-col justify-between overflow-x-hidden">
+    <div className="relative min-h-dvh w-full flex flex-col justify-between overflow-x-clip bg-[#051510]">
       <div
-        className="fixed inset-0 bg-cover bg-center pointer-events-none"
+        className="fixed inset-0 bg-cover bg-center pointer-events-none opacity-45"
         style={{
           backgroundImage:
             "url('/src/assets/images/game_card_table_felt_1797193047876.jpg')",
@@ -285,12 +351,12 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
         aria-hidden="true"
       />
       <div
-        className="fixed inset-0 bg-gradient-to-b from-[#061A14]/78 via-[#072219]/68 to-[#05140F]/92 pointer-events-none"
+        className="fixed inset-0 bg-[radial-gradient(circle_at_50%_18%,_rgba(12,56,40,0.45)_0%,_rgba(5,19,14,0.92)_78%)] pointer-events-none"
         aria-hidden="true"
       />
 
       {/* Compact Top Perimeter Bar */}
-      <header className="relative z-20 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 border-b border-[#D4AF37]/20 bg-[#061913]/90">
+      <header className="relative z-20 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 border-b border-[#D4AF37]/20 bg-[#061913]/92">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <SalonEmblem className="w-8 h-8 shrink-0" />
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
@@ -351,13 +417,22 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Activer le son' : 'Couper le son'}
-            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
+            aria-pressed={muted}
+            title={muted ? 'Activer les effets sonores' : 'Couper les effets sonores'}
+            className={`min-w-[36px] min-h-[36px] sm:min-h-[40px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              muted
+                ? 'border-red-400/35 bg-red-950/40 text-red-200 hover:bg-red-950/60'
+                : 'border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC]'
+            }`}
           >
             {muted ? (
               <VolumeX className="w-4 h-4" />
             ) : (
-              <Volume2 className="w-4 h-4" />
+              <Volume2 className="w-4 h-4 text-[#E5C158]" />
             )}
+            <span className="hidden lg:inline">
+              {muted ? 'Muet' : 'Son'}
+            </span>
           </button>
 
           <button
@@ -402,349 +477,528 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
         </div>
       )}
 
-      {/* Main Felt Playfield */}
-      <main className="relative z-10 flex-1 flex flex-col justify-between items-center px-3 sm:px-6 py-3 sm:py-5 gap-3 sm:gap-4 max-w-6xl w-full mx-auto">
-        {/* Dealer Zone */}
-        <section
-          aria-label="Main du croupier"
-          className="flex flex-col items-center justify-center min-h-[108px] sm:min-h-[148px]"
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#D6E3DC] mb-2">
-            <span>Croupier ({room.settings.dealerRule})</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-num text-sm font-bold text-[#FFFDF8]">
-              {room.dealerCards.length > 0 ? room.dealerTotal : '—'}
-            </span>
-            {room.dealerCards.length > 0 &&
-              room.phase === 'settled' &&
-              room.dealerTotal > 21 && (
-                <span className="text-red-300 font-semibold">· Dépassé</span>
-              )}
-          </div>
+      {/* Curved Mahogany & Emerald Casino Table */}
+      <main className="relative z-10 flex-1 flex flex-col justify-center items-center px-2.5 sm:px-5 py-2.5 sm:py-4 w-full max-w-[1260px] mx-auto">
+        {/* Mahogany Rail Outer Rim */}
+        <div className="w-full rounded-[28px] md:rounded-t-[136px] md:rounded-b-[52px] p-1.5 sm:p-2.5 bg-gradient-to-b from-[#4F2B17] via-[#361C0E] to-[#211007] shadow-[0_22px_65px_rgba(0,0,0,0.75)] border border-[#7C4B2B]/55">
+          {/* Inner Brass Trim */}
+          <div className="w-full rounded-[22px] md:rounded-t-[128px] md:rounded-b-[44px] border border-[#D4AF37]/45 overflow-hidden relative bg-[radial-gradient(ellipse_at_50%_14%,_#186348_0%,_#0D412F_52%,_#062118_100%)]">
+            {/* Subtle felt texture overlay */}
+            <div
+              className="absolute inset-0 bg-cover bg-center opacity-20 mix-blend-overlay pointer-events-none"
+              style={{
+                backgroundImage:
+                  "url('/src/assets/images/game_card_table_felt_1797193047876.jpg')",
+              }}
+              aria-hidden="true"
+            />
 
-          {room.dealerCards.length > 0 ? (
-            <div className="flex items-center justify-center">
-              {room.dealerCards.map((card, i) => (
-                <PlayingCard
-                  key={`dealer-${i}-${card.rank}-${card.suit}`}
-                  card={card}
-                  index={i}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="w-[74px] h-[106px] rounded-xl border border-dashed border-[#D4AF37]/30 flex items-center justify-center text-xs text-[#8DA99D]">
-              Sabot {room.shoeRemaining}
-            </div>
-          )}
-        </section>
-
-        {/* Live Action Status Readout */}
-        <div
-          role="status"
-          aria-live="polite"
-          className="text-center px-4 py-1 text-sm font-medium text-[#F5E6B3]"
-        >
-          {room.lastActionText}
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-3 rounded-xl bg-red-950/80 border border-red-400/40 px-4 py-2 text-xs text-red-200"
-          >
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={onClearError}
-              className="underline font-semibold cursor-pointer"
-            >
-              OK
-            </button>
-          </div>
-        )}
-
-        {/* Player Seats Grid */}
-        <section
-          aria-label="Joueurs à la table"
-          className={`w-full mx-auto grid grid-cols-1 ${seatsGridCols} gap-3 sm:gap-4`}
-        >
-          {room.players.map((seat: PlayerSeat) => {
-            const isSelf = seat.id === playerId;
-            const isActive =
-              room.phase === 'player_turns' && room.activePlayerId === seat.id;
-            const sessionNet =
-              seat.balance - seat.stats.initialBalance - seat.stats.totalRebuys;
-
-            return (
-              <article
-                key={seat.id}
-                data-seat-player={seat.name}
-                className={`rounded-2xl p-4 transition-colors border ${
-                  isActive
-                    ? 'bg-[#10382B]/95 border-[#D4AF37] shadow-[0_0_0_1px_rgba(212,175,55,0.45)]'
-                    : isSelf
-                    ? 'bg-[#0B261E]/90 border-[#D4AF37]/40'
-                    : 'bg-[#092019]/85 border-white/12'
-                }`}
-              >
-                {/* Seat Header */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-sm font-semibold text-[#FFFDF8] truncate">
-                      <span className="truncate">{seat.name}</span>
-                      {isSelf && (
-                        <span className="text-xs font-normal text-[#E5C158]">
-                          (Vous)
-                        </span>
-                      )}
-                      {seat.isHost && (
-                        <span className="text-xs font-normal text-[#9BB5AA]">
-                          · Hôte
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-[#9BB5AA] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                      {!seat.connected ? (
-                        <span className="text-amber-300">Déconnecté</span>
-                      ) : isActive ? (
-                        <span className="text-[#E5C158] font-semibold">
-                          {isSelf ? 'À votre tour' : 'Joue maintenant'}
-                        </span>
-                      ) : room.phase === 'insurance' &&
-                        seat.hands.length > 0 ? (
-                        <span className="text-[#E5C158]">
-                          {seat.insuranceDecision === 'pending'
-                            ? 'Décide assurance...'
-                            : seat.insuranceDecision === 'taken'
-                            ? `Assuré (${seat.insuranceBet})`
-                            : 'Sans assurance'}
-                        </span>
-                      ) : room.phase === 'betting' ? (
-                        <span>
-                          {seat.betConfirmed
-                            ? `Validée · ${seat.pendingBet}`
-                            : seat.pendingBet > 0
-                            ? `Mise · ${seat.pendingBet}`
-                            : 'Choisit sa mise'}
-                        </span>
-                      ) : (
-                        <span>
-                          {seat.stats.handsPlayed > 0
-                            ? `${seat.stats.handsWon}/${seat.stats.handsPlayed} gagnées (${sessionNet >= 0 ? '+' : ''}${sessionNet})`
-                            : 'Assis à la table'}
-                        </span>
-                      )}
+            {/* Table Interior Content */}
+            <div className="relative z-10 flex flex-col justify-between px-3 sm:px-7 pt-4 sm:pt-6 pb-5 md:pb-10 gap-3 sm:gap-4">
+              {/* Top Dealer Zone + Physical Card Shoe (Sabot) */}
+              <div className="relative flex flex-col items-center">
+                {/* Physical Deck Shoe ("Sabot") on top-right */}
+                <div
+                  className="hidden sm:flex items-center gap-2.5 absolute right-2 top-0"
+                  aria-label={`Sabot : ${room.shoeRemaining} cartes restantes`}
+                >
+                  <div className="relative w-11 h-14">
+                    <div className="absolute inset-0 translate-x-1 -translate-y-1 rounded-md bg-[#08261C] border border-[#D4AF37]/50 shadow-md" />
+                    <div className="absolute inset-0 translate-x-0.5 -translate-y-0.5 rounded-md bg-[#0A2E22] border border-[#D4AF37]/60 shadow-md" />
+                    <div className="relative w-full h-full rounded-md bg-[#0B3527] border border-[#D4AF37]/80 flex items-center justify-center shadow-lg">
+                      <span className="font-display text-xs font-bold text-[#E5C158]">
+                        21
+                      </span>
                     </div>
                   </div>
-
-                  <div className="text-right shrink-0">
-                    <div className="font-mono-num text-sm font-bold text-[#FFFDF8] flex items-center justify-end gap-1">
-                      <Coins className="w-3.5 h-3.5 text-[#E5C158]" />
-                      {seat.balance.toLocaleString('fr-FR')}
+                  <div className="text-left">
+                    <div className="text-[11px] font-semibold text-[#D6E3DC]">
+                      Sabot
                     </div>
-                    {isSelf &&
-                      room.phase === 'betting' &&
-                      room.roundNumber === 1 &&
-                      !seat.betConfirmed &&
-                      !editingBalance && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBalanceDraft(String(seat.balance));
-                            setEditingBalance(true);
-                          }}
-                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#E5C158] hover:underline cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          Modifier solde
-                        </button>
-                      )}
-                    {isSelf &&
-                      (room.phase === 'betting' || room.phase === 'settled') &&
-                      seat.balance < room.settings.minBet && (
-                        <button
-                          type="button"
-                          onClick={() => onRebuy(room.settings.startingBalance)}
-                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:underline font-semibold cursor-pointer"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          Recharger ({room.settings.startingBalance})
-                        </button>
-                      )}
+                    <div className="font-mono-num text-xs font-bold text-[#E5C158]">
+                      {room.shoeRemaining} cartes
+                    </div>
                   </div>
                 </div>
 
-                {/* Inline starting balance editor before round 1 deal */}
-                {isSelf && editingBalance && room.phase === 'betting' && (
-                  <form
-                    onSubmit={handleSaveBalance}
-                    className="mt-3 flex items-center gap-2"
-                  >
-                    <input
-                      type="number"
-                      min={100}
-                      max={1000000}
-                      step={50}
-                      value={balanceDraft}
-                      onChange={(e) => setBalanceDraft(e.target.value)}
-                      aria-label="Nouveau solde de départ"
-                      className="w-28 min-h-[36px] rounded-lg bg-[#061712] border border-[#D4AF37]/50 px-2.5 text-xs font-mono-num text-white"
-                    />
-                    <button
-                      type="submit"
-                      className="min-h-[36px] px-3 rounded-lg bg-[#D4AF37] text-[#071D15] text-xs font-bold cursor-pointer"
-                    >
-                      Valider
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingBalance(false)}
-                      className="min-h-[36px] px-2 text-xs text-[#9BB5AA] hover:text-white cursor-pointer"
-                    >
-                      Annuler
-                    </button>
-                  </form>
-                )}
-
-                {/* Side bets & insurance status strip */}
-                {(seat.sideBets.perfectPairsBet > 0 ||
-                  seat.sideBets.twentyOnePlusThreeBet > 0 ||
-                  seat.insuranceBet > 0) && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
-                    {seat.sideBets.perfectPairsBet > 0 && (
-                      <div
-                        className={`rounded-md px-2 py-0.5 border font-mono-num ${
-                          seat.sideBets.perfectPairsResult?.won
-                            ? 'bg-amber-950/60 border-[#D4AF37] text-[#FDE68A]'
-                            : 'bg-black/25 border-white/10 text-[#B8CCC3]'
-                        }`}
-                      >
-                        PP {seat.sideBets.perfectPairsBet}
-                        {seat.sideBets.perfectPairsResult?.won &&
-                          ` · +${seat.sideBets.perfectPairsResult.payout}`}
-                      </div>
-                    )}
-                    {seat.sideBets.twentyOnePlusThreeBet > 0 && (
-                      <div
-                        className={`rounded-md px-2 py-0.5 border font-mono-num ${
-                          seat.sideBets.twentyOnePlusThreeResult?.won
-                            ? 'bg-amber-950/60 border-[#D4AF37] text-[#FDE68A]'
-                            : 'bg-black/25 border-white/10 text-[#B8CCC3]'
-                        }`}
-                      >
-                        21+3 {seat.sideBets.twentyOnePlusThreeBet}
-                        {seat.sideBets.twentyOnePlusThreeResult?.won &&
-                          ` · +${seat.sideBets.twentyOnePlusThreeResult.payout}`}
-                      </div>
-                    )}
-                    {seat.insuranceBet > 0 && (
-                      <div className="rounded-md px-2 py-0.5 border border-[#D4AF37]/40 bg-[#144333]/60 text-[#FDE68A] font-mono-num inline-flex items-center gap-1">
-                        <Shield className="w-3 h-3" />
-                        Assur. {seat.insuranceBet}
-                        {(seat.insurancePayout || 0) > 0 &&
-                          ` · +${seat.insurancePayout}`}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Player Hands */}
-                <div className="mt-3 space-y-2.5">
-                  {seat.hands.length > 0 ? (
-                    seat.hands.map((hand, handIdx) => {
-                      const evalRes = evaluateHand(
-                        hand.cards,
-                        hand.isSplitHand
-                      );
-                      const isCurrentHand =
-                        isActive && seat.activeHandIndex === handIdx;
-                      const outcomeMeta = OUTCOME_LABELS[hand.outcome];
-
-                      return (
-                        <div
-                          key={`hand-${seat.id}-${handIdx}`}
-                          className={`rounded-xl p-2.5 ${
-                            isCurrentHand && seat.hands.length > 1
-                              ? 'bg-white/10 ring-1 ring-[#D4AF37]'
-                              : 'bg-black/20'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between text-xs mb-2">
-                            <span className="font-mono-num text-[#E5C158] font-semibold">
-                              Mise {hand.bet}
-                              {hand.isDoubled ? ' (×2)' : ''}
-                            </span>
-                            <span className="font-mono-num font-bold text-[#FFFDF8]">
-                              {evalRes.total}
-                              {evalRes.isSoft && !evalRes.isBlackjack
-                                ? ' souple'
-                                : ''}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center">
-                            {hand.cards.map((c, ci) => (
-                              <PlayingCard
-                                key={`c-${seat.id}-${handIdx}-${ci}`}
-                                card={c}
-                                index={ci}
-                                compact={seat.hands.length > 1}
-                              />
-                            ))}
-                          </div>
-
-                          {hand.outcome !== 'pending' && (
-                            <div
-                              className={`mt-2 text-xs font-bold ${outcomeMeta.tone} flex items-center justify-between`}
-                            >
-                              <span>{outcomeMeta.text}</span>
-                              {hand.payout > 0 && (
-                                <span className="font-mono-num">
-                                  +{hand.payout.toLocaleString('fr-FR')}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="h-[80px] rounded-xl border border-dashed border-white/12 flex flex-col items-center justify-center text-xs text-[#8DA99D]">
-                      {seat.pendingBet > 0 ? (
-                        <span className="font-mono-num text-sm font-bold text-[#E5C158]">
-                          Mise : {seat.pendingBet} jetons
+                {/* Dealer Hand */}
+                <section
+                  aria-label="Main du croupier"
+                  className="flex flex-col items-center justify-center min-h-[124px] sm:min-h-[164px]"
+                >
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#E2EDE8] mb-2.5">
+                    <span>Croupier ({room.settings.dealerRule})</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-num text-base sm:text-lg font-extrabold text-[#FFFDF8]">
+                      {room.dealerCards.length > 0 ? room.dealerTotal : '—'}
+                    </span>
+                    {room.dealerCards.length > 0 &&
+                      room.phase === 'settled' &&
+                      room.dealerTotal > 21 && (
+                        <span className="text-red-300 font-bold">
+                          · Dépassé
                         </span>
-                      ) : (
-                        <span>En attente de mise</span>
                       )}
+                  </div>
+
+                  {room.dealerCards.length > 0 ? (
+                    <div className="flex items-center justify-center flex-wrap gap-y-2 px-2">
+                      {room.dealerCards.map((card, i) => (
+                        <PlayingCard
+                          key={`dealer-${i}-${card.rank}-${card.suit}-${card.hidden ? 'h' : 'v'}`}
+                          card={card}
+                          index={i}
+                          total={room.dealerCards.length}
+                          fan
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3">
+                      <div className="w-[74px] h-[106px] sm:w-[88px] sm:h-[126px] rounded-xl border border-dashed border-[#D4AF37]/40 bg-[#062218]/45 flex flex-col items-center justify-center text-center px-2">
+                        <span className="font-display text-sm font-bold text-[#D4AF37]/80">
+                          21
+                        </span>
+                        <span className="font-mono-num text-[11px] text-[#9BB5AA] mt-1">
+                          Sabot {room.shoeRemaining}
+                        </span>
+                      </div>
                     </div>
                   )}
-                </div>
-              </article>
-            );
-          })}
+                </section>
+              </div>
 
-          {/* Empty Seats for Friends */}
-          {Array.from({ length: emptySeatCount }).map((_, idx) => (
-            <div
-              key={`empty-seat-${idx}`}
-              className="rounded-2xl border border-dashed border-[#D4AF37]/25 bg-[#071B15]/45 p-3.5 sm:p-4 flex flex-col items-center justify-center text-center min-h-[100px] sm:min-h-[168px] gap-2"
-            >
-              <span className="text-sm font-medium text-[#A7BDB3]">
-                Place libre · Le Triangle
-              </span>
-              <button
-                type="button"
-                onClick={() => void copyInviteLink()}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-semibold text-[#F5E6B3] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              {/* Printed Casino Felt Arc Ribbon */}
+              <div className="w-full max-w-3xl mx-auto">
+                <svg
+                  viewBox="0 0 680 62"
+                  className="hidden sm:block w-full h-11 overflow-visible select-none pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <path
+                      id="salon21-felt-arc"
+                      d="M 40,10 Q 340,56 640,10"
+                    />
+                  </defs>
+                  <path
+                    d="M 28,6 Q 340,54 652,6"
+                    fill="none"
+                    stroke="rgba(212, 175, 55, 0.30)"
+                    strokeWidth="1.2"
+                  />
+                  <path
+                    d="M 52,18 Q 340,64 628,18"
+                    fill="none"
+                    stroke="rgba(212, 175, 55, 0.16)"
+                    strokeWidth="1"
+                  />
+                  <text
+                    fill="rgba(245, 230, 179, 0.82)"
+                    fontSize="11.5"
+                    fontWeight="700"
+                    letterSpacing="2"
+                  >
+                    <textPath
+                      href="#salon21-felt-arc"
+                      startOffset="50%"
+                      textAnchor="middle"
+                    >
+                      {feltArcText}
+                    </textPath>
+                  </text>
+                </svg>
+
+                <p className="sm:hidden text-center text-[10px] font-semibold tracking-wider text-[#E5C158]/80 pb-1">
+                  Blackjack 3:2 · {room.settings.dealerRule} · Assurance 2:1
+                </p>
+
+                {/* Live Action Status Readout */}
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="text-center px-3 py-0.5 text-sm font-semibold text-[#FDE68A]"
+                >
+                  {room.lastActionText}
+                </div>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mx-auto flex items-center gap-3 rounded-xl bg-red-950/85 border border-red-400/40 px-4 py-2 text-xs text-red-200"
+                >
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={onClearError}
+                    className="underline font-semibold cursor-pointer"
+                  >
+                    OK
+                  </button>
+                </div>
+              )}
+
+              {/* Horseshoe Seated Players Around the Table */}
+              <section
+                aria-label="Joueurs autour de la table"
+                className={`w-full mx-auto grid grid-cols-1 ${seatsGridCols} gap-3 sm:gap-5 items-start`}
               >
-                <Link2 className="w-3.5 h-3.5" />
-                Copier le lien d'invitation
-              </button>
+                {room.players.map((seat: PlayerSeat, seatIdx: number) => {
+                  const isSelf = seat.id === playerId;
+                  const isActive =
+                    room.phase === 'player_turns' &&
+                    room.activePlayerId === seat.id;
+                  const sessionNet =
+                    seat.balance -
+                    seat.stats.initialBalance -
+                    seat.stats.totalRebuys;
+
+                  const activeMainBet =
+                    seat.hands.length > 0
+                      ? seat.hands.reduce((sum, h) => sum + h.bet, 0)
+                      : seat.pendingBet;
+
+                  const arcOffsetClass = getSeatArcOffset(
+                    seatIdx,
+                    totalDisplayedSeats
+                  );
+
+                  return (
+                    <article
+                      key={seat.id}
+                      data-seat-player={seat.name}
+                      className={`relative rounded-2xl p-3.5 sm:p-4 border transition-colors ${arcOffsetClass} ${
+                        isSelf ? 'order-first md:order-none' : ''
+                      } ${
+                        isActive
+                          ? 'bg-[#103D2F]/95 border-[#D4AF37] shadow-[0_0_0_2px_rgba(212,175,55,0.45),0_14px_30px_rgba(0,0,0,0.45)]'
+                          : isSelf
+                          ? 'bg-[#0A2C21]/92 border-[#D4AF37]/55 shadow-[0_12px_26px_rgba(0,0,0,0.35)]'
+                          : 'bg-[#08231B]/88 border-white/14 shadow-[0_10px_22px_rgba(0,0,0,0.3)]'
+                      }`}
+                    >
+                      {/* Felt Betting Circle & Side Bet Spots Facing the Dealer */}
+                      <div className="flex items-center justify-center gap-3 pb-3 mb-2.5 border-b border-white/10">
+                        {room.settings.allowSideBets && (
+                          <div className="flex flex-col items-center">
+                            <div
+                              className={`w-9 h-9 rounded-full border border-dashed flex items-center justify-center font-mono-num text-[10px] font-bold ${
+                                seat.sideBets.perfectPairsResult?.won
+                                  ? 'bg-[#D4AF37] border-[#FFFDF8] text-[#071D15]'
+                                  : seat.sideBets.perfectPairsBet > 0
+                                  ? 'bg-[#D4AF37]/25 border-[#D4AF37] text-[#FDE68A]'
+                                  : 'bg-[#061D15]/70 border-white/20 text-[#7A978B]'
+                              }`}
+                              title="Paire Parfaite"
+                            >
+                              {seat.sideBets.perfectPairsBet > 0
+                                ? seat.sideBets.perfectPairsBet
+                                : 'PP'}
+                            </div>
+                            {seat.sideBets.perfectPairsResult?.won && (
+                              <span className="font-mono-num text-[10px] font-bold text-[#FDE68A] mt-0.5">
+                                +{seat.sideBets.perfectPairsResult.payout}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Main Casino Betting Spot */}
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-12 h-12 rounded-full border-2 border-dashed flex items-center justify-center ${
+                              activeMainBet > 0
+                                ? 'border-[#D4AF37]/80 bg-[#061F17]/80'
+                                : 'border-[#D4AF37]/35 bg-[#061B14]/55'
+                            }`}
+                          >
+                            {activeMainBet > 0 ? (
+                              <div
+                                className={`w-9 h-9 rounded-full border-2 border-dashed flex items-center justify-center font-mono-num text-[11px] font-extrabold shadow-md ${getChipDiscStyle(
+                                  activeMainBet
+                                )}`}
+                              >
+                                {activeMainBet}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] font-semibold text-[#8DA99D]">
+                                Mise
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {room.settings.allowSideBets && (
+                          <div className="flex flex-col items-center">
+                            <div
+                              className={`w-9 h-9 rounded-full border border-dashed flex items-center justify-center font-mono-num text-[10px] font-bold ${
+                                seat.sideBets.twentyOnePlusThreeResult?.won
+                                  ? 'bg-[#D4AF37] border-[#FFFDF8] text-[#071D15]'
+                                  : seat.sideBets.twentyOnePlusThreeBet > 0
+                                  ? 'bg-[#D4AF37]/25 border-[#D4AF37] text-[#FDE68A]'
+                                  : 'bg-[#061D15]/70 border-white/20 text-[#7A978B]'
+                              }`}
+                              title="21+3"
+                            >
+                              {seat.sideBets.twentyOnePlusThreeBet > 0
+                                ? seat.sideBets.twentyOnePlusThreeBet
+                                : '21+3'}
+                            </div>
+                            {seat.sideBets.twentyOnePlusThreeResult?.won && (
+                              <span className="font-mono-num text-[10px] font-bold text-[#FDE68A] mt-0.5">
+                                +{seat.sideBets.twentyOnePlusThreeResult.payout}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Seat Header: Name, Turn State & Balance */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-sm font-bold text-[#FFFDF8] truncate">
+                            <span className="truncate">{seat.name}</span>
+                            {isSelf && (
+                              <span className="text-xs font-semibold text-[#E5C158]">
+                                (Vous)
+                              </span>
+                            )}
+                            {seat.isHost && (
+                              <span className="text-xs font-normal text-[#9BB5AA]">
+                                · Hôte
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#9BB5AA] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            {!seat.connected ? (
+                              <span className="text-amber-300">Déconnecté</span>
+                            ) : isActive ? (
+                              <span className="text-[#FDE68A] font-semibold">
+                                {isSelf ? 'À votre tour' : 'Joue maintenant'}
+                              </span>
+                            ) : room.phase === 'insurance' &&
+                              seat.hands.length > 0 ? (
+                              <span className="text-[#E5C158]">
+                                {seat.insuranceDecision === 'pending'
+                                  ? 'Décide assurance...'
+                                  : seat.insuranceDecision === 'taken'
+                                  ? `Assuré (${seat.insuranceBet})`
+                                  : 'Sans assurance'}
+                              </span>
+                            ) : room.phase === 'betting' ? (
+                              <span>
+                                {seat.betConfirmed
+                                  ? `Validée · ${seat.pendingBet}`
+                                  : seat.pendingBet > 0
+                                  ? `Mise · ${seat.pendingBet}`
+                                  : 'Choisit sa mise'}
+                              </span>
+                            ) : (
+                              <span>
+                                {seat.stats.handsPlayed > 0
+                                  ? `${seat.stats.handsWon}/${seat.stats.handsPlayed} gagnées (${sessionNet >= 0 ? '+' : ''}${sessionNet})`
+                                  : 'Assis à la table'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="font-mono-num text-sm font-bold text-[#FFFDF8] flex items-center justify-end gap-1">
+                            <Coins className="w-3.5 h-3.5 text-[#E5C158]" />
+                            {seat.balance.toLocaleString('fr-FR')}
+                          </div>
+                          {isSelf &&
+                            room.phase === 'betting' &&
+                            room.roundNumber === 1 &&
+                            !seat.betConfirmed &&
+                            !editingBalance && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBalanceDraft(String(seat.balance));
+                                  setEditingBalance(true);
+                                }}
+                                className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#E5C158] hover:underline cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Modifier solde
+                              </button>
+                            )}
+                          {isSelf &&
+                            (room.phase === 'betting' ||
+                              room.phase === 'settled') &&
+                            seat.balance < room.settings.minBet && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRebuy(room.settings.startingBalance)
+                                }
+                                className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:underline font-semibold cursor-pointer"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                Recharger ({room.settings.startingBalance})
+                              </button>
+                            )}
+                        </div>
+                      </div>
+
+                      {/* Inline starting balance editor before round 1 deal */}
+                      {isSelf &&
+                        editingBalance &&
+                        room.phase === 'betting' && (
+                          <form
+                            onSubmit={handleSaveBalance}
+                            className="mt-3 flex items-center gap-2"
+                          >
+                            <input
+                              type="number"
+                              min={100}
+                              max={1000000}
+                              step={50}
+                              value={balanceDraft}
+                              onChange={(e) => setBalanceDraft(e.target.value)}
+                              aria-label="Nouveau solde de départ"
+                              className="w-28 min-h-[36px] rounded-lg bg-[#061712] border border-[#D4AF37]/50 px-2.5 text-xs font-mono-num text-white"
+                            />
+                            <button
+                              type="submit"
+                              className="min-h-[36px] px-3 rounded-lg bg-[#D4AF37] text-[#071D15] text-xs font-bold cursor-pointer"
+                            >
+                              Valider
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingBalance(false)}
+                              className="min-h-[36px] px-2 text-xs text-[#9BB5AA] hover:text-white cursor-pointer"
+                            >
+                              Annuler
+                            </button>
+                          </form>
+                        )}
+
+                      {/* Insurance chip readout when taken */}
+                      {seat.insuranceBet > 0 && (
+                        <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-mono-num text-[#FDE68A]">
+                          <Shield className="w-3 h-3" />
+                          Assurance {seat.insuranceBet}
+                          {(seat.insurancePayout || 0) > 0 &&
+                            ` · +${seat.insurancePayout}`}
+                        </div>
+                      )}
+
+                      {/* Cards Zone */}
+                      <div className="mt-3 space-y-2.5">
+                        {seat.hands.length > 0 ? (
+                          seat.hands.map((hand, handIdx) => {
+                            const evalRes = evaluateHand(
+                              hand.cards,
+                              hand.isSplitHand
+                            );
+                            const isCurrentHand =
+                              isActive && seat.activeHandIndex === handIdx;
+                            const outcomeMeta = OUTCOME_LABELS[hand.outcome];
+
+                            return (
+                              <div
+                                key={`hand-${seat.id}-${handIdx}`}
+                                className={`rounded-xl p-2.5 sm:p-3 ${
+                                  isCurrentHand && seat.hands.length > 1
+                                    ? 'bg-white/10 ring-1 ring-[#D4AF37]'
+                                    : 'bg-[#051811]/65'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between text-xs mb-2.5">
+                                  <span className="font-mono-num text-[#E5C158] font-semibold">
+                                    Mise {hand.bet}
+                                    {hand.isDoubled ? ' (×2)' : ''}
+                                  </span>
+                                  <span className="font-mono-num text-sm font-extrabold text-[#FFFDF8]">
+                                    {evalRes.total}
+                                    {evalRes.isSoft && !evalRes.isBlackjack
+                                      ? ' souple'
+                                      : ''}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center justify-center flex-wrap gap-y-2 py-1">
+                                  {hand.cards.map((c, ci) => (
+                                    <PlayingCard
+                                      key={`c-${seat.id}-${handIdx}-${ci}`}
+                                      card={c}
+                                      index={ci}
+                                      total={hand.cards.length}
+                                      compact={seat.hands.length > 1}
+                                      fan={hand.cards.length <= 5}
+                                    />
+                                  ))}
+                                </div>
+
+                                {hand.outcome !== 'pending' && (
+                                  <div
+                                    className={`mt-2.5 text-xs font-bold ${outcomeMeta.tone} flex items-center justify-between`}
+                                  >
+                                    <span>{outcomeMeta.text}</span>
+                                    {hand.payout > 0 && (
+                                      <span className="font-mono-num">
+                                        +{hand.payout.toLocaleString('fr-FR')}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="h-[74px] rounded-xl border border-dashed border-white/15 bg-[#051811]/35 flex flex-col items-center justify-center text-xs text-[#9BB5AA]">
+                            {seat.pendingBet > 0 ? (
+                              <span className="font-mono-num text-sm font-bold text-[#E5C158]">
+                                Prêt · {seat.pendingBet} jetons
+                              </span>
+                            ) : (
+                              <span>En attente de mise</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+
+                {/* Empty Seats Around the Table for Friends */}
+                {Array.from({ length: emptySeatCount }).map((_, idx) => {
+                  const seatIdx = room.players.length + idx;
+                  const arcOffsetClass = getSeatArcOffset(
+                    seatIdx,
+                    totalDisplayedSeats
+                  );
+                  return (
+                    <div
+                      key={`empty-seat-${idx}`}
+                      className={`rounded-2xl border border-dashed border-[#D4AF37]/30 bg-[#061E16]/55 p-4 flex flex-col items-center justify-center text-center min-h-[116px] sm:min-h-[212px] gap-2.5 ${arcOffsetClass}`}
+                    >
+                      <div className="w-11 h-11 rounded-full border-2 border-dashed border-[#D4AF37]/30 flex items-center justify-center text-[10px] font-semibold text-[#8DA99D]">
+                        Place {seatIdx + 1}
+                      </div>
+                      <span className="text-sm font-medium text-[#B8CCC3]">
+                        Place libre · Le Triangle
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyInviteLink()}
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-semibold text-[#F5E6B3] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        Inviter un ami
+                      </button>
+                    </div>
+                  );
+                })}
+              </section>
             </div>
-          ))}
-        </section>
+          </div>
+        </div>
       </main>
 
       {/* Bottom Action Dock */}
@@ -754,7 +1008,6 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             <div className="space-y-2">
               {!me.betConfirmed ? (
                 <>
-                  {/* Side Bets + Rebet compact bar */}
                   {(room.settings.allowSideBets ||
                     me.lastMainBet >= room.settings.minBet) && (
                     <div className="flex items-center justify-center gap-2 flex-wrap">
@@ -844,7 +1097,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          soundFX.playChip();
+                          soundFX.playChip(2);
                           onSetBet(me.balance);
                         }}
                         disabled={me.balance < room.settings.minBet}
@@ -855,7 +1108,10 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                       <button
                         type="button"
                         disabled={me.pendingBet < room.settings.minBet}
-                        onClick={onConfirmBet}
+                        onClick={() => {
+                          soundFX.playChip();
+                          onConfirmBet();
+                        }}
                         className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[48px] px-4 sm:px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] disabled:opacity-40 text-[#071D15] font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap"
                       >
                         Valider ({myTotalPending})
@@ -921,7 +1177,10 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                   <div className="flex items-center gap-2.5 w-full sm:w-auto justify-center">
                     <button
                       type="button"
-                      onClick={() => onDecideInsurance(true)}
+                      onClick={() => {
+                        soundFX.playChip();
+                        onDecideInsurance(true);
+                      }}
                       className="flex-1 sm:flex-none min-h-[46px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] font-bold text-xs sm:text-sm cursor-pointer whitespace-nowrap"
                     >
                       Assurer ({myInsuranceCost})
@@ -975,7 +1234,10 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                   <button
                     type="button"
                     disabled={!canDouble}
-                    onClick={() => onAction('double')}
+                    onClick={() => {
+                      soundFX.playChip();
+                      onAction('double');
+                    }}
                     className="min-h-[46px] min-w-[92px] sm:min-w-[104px] px-3.5 sm:px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Doubler
@@ -983,7 +1245,10 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                   <button
                     type="button"
                     disabled={!canSplit}
-                    onClick={() => onAction('split')}
+                    onClick={() => {
+                      soundFX.playChip();
+                      onAction('split');
+                    }}
                     className="min-h-[46px] min-w-[92px] sm:min-w-[104px] px-3.5 sm:px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Séparer
