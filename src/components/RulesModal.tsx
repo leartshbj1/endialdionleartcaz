@@ -1,32 +1,31 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import type { RoomSettings } from '../shared/types';
 
 interface RulesModalProps {
   open: boolean;
   onClose: () => void;
-  minBet: number;
-  deckCount: number;
+  settings: Required<RoomSettings>;
 }
 
 export const RulesModal: React.FC<RulesModalProps> = ({
   open,
   onClose,
-  minBet,
-  deckCount,
+  settings,
 }) => {
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rules-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#0B241C] border border-[#D4AF37]/30 p-6 text-[#F5F2EB] shadow-2xl">
+      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#0B241C] border border-[#D4AF37]/30 p-5 sm:p-6 text-[#F5F2EB] shadow-2xl">
         <div className="flex items-center justify-between gap-4">
           <h2 id="rules-modal-title" className="font-display text-xl font-semibold">
-            Règles du Salon 21
+            Règles &amp; Gains du Salon 21
           </h2>
           <button
             type="button"
@@ -38,26 +37,79 @@ export const RulesModal: React.FC<RulesModalProps> = ({
           </button>
         </div>
 
-        <div className="mt-4 space-y-3 text-sm text-[#D6E3DC] leading-relaxed">
+        <div className="mt-4 space-y-3.5 text-xs sm:text-sm text-[#D6E3DC] leading-relaxed">
           <p>
-            Partie amicale avec <strong>jetons simulés uniquement</strong> (aucun argent réel).
+            Partie privée avec <strong>jetons 100 % simulés</strong> (aucun argent réel).
           </p>
+
           <ul className="space-y-2 border-t border-white/10 pt-3">
             <li>
-              <strong className="text-[#FFFDF8]">Objectif :</strong> Approcher 21 sans dépasser, et battre la main du croupier.
+              <strong className="text-[#FFFDF8]">Blackjack (As + 10/Figure) :</strong> Paie <strong>3 pour 2</strong> (mise rendue + 1,5×).
             </li>
             <li>
-              <strong className="text-[#FFFDF8]">Blackjack (As + 10/Figure) :</strong> Paie <strong>3 pour 2</strong> (mise rendue + 1,5× de gain).
+              <strong className="text-[#FFFDF8]">Croupier ({settings.dealerRule}) :</strong>{' '}
+              {settings.dealerRule === 'H17'
+                ? 'Tire à 16 ou moins et sur 17 souple (As+6).'
+                : "Tire à 16 ou moins et s'arrête obligatoirement à 17."}
             </li>
             <li>
-              <strong className="text-[#FFFDF8]">Croupier :</strong> Tire à 16 ou moins et s'arrête obligatoirement à 17.
+              <strong className="text-[#FFFDF8]">Actions :</strong> Tirer, Rester, Doubler (×2 sur 2 cartes), Séparer (paire){settings.allowSurrender ? ', Abandonner (récupère 50 % sur 2 cartes)' : ''}.
             </li>
-            <li>
-              <strong className="text-[#FFFDF8]">Doubler / Séparer :</strong> Doublez votre mise sur 2 cartes, ou séparez une paire de même valeur.
-            </li>
+            {settings.allowInsurance && (
+              <li>
+                <strong className="text-[#FFFDF8]">Assurance :</strong> Proposée si le croupier montre un As (coût 1/2 mise, paie <strong>2 pour 1</strong>).
+              </li>
+            )}
           </ul>
+
+          {settings.allowSideBets && (
+            <div className="border-t border-white/10 pt-3 space-y-2">
+              <div className="font-semibold text-[#E5C158]">
+                Side Bets (réglés dès la distribution)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl bg-[#071913] border border-white/10 p-3 space-y-1">
+                  <div className="font-bold text-[#FFFDF8]">Paire Parfaite</div>
+                  <div className="flex justify-between">
+                    <span>Paire parfaite (même couleur)</span>
+                    <span className="font-mono-num text-[#E5C158]">25:1</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Paire colorée</span>
+                    <span className="font-mono-num text-[#E5C158]">12:1</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Paire mixte</span>
+                    <span className="font-mono-num text-[#E5C158]">6:1</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#071913] border border-white/10 p-3 space-y-1">
+                  <div className="font-bold text-[#FFFDF8]">21+3 (2 cartes + croupier)</div>
+                  <div className="flex justify-between">
+                    <span>Brelan assorti</span>
+                    <span className="font-mono-num text-[#E5C158]">100:1</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Quinte Flush</span>
+                    <span className="font-mono-num text-[#E5C158]">40:1</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Brelan</span>
+                    <span className="font-mono-num text-[#E5C158]">30:1</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Suite / Couleur</span>
+                    <span className="font-mono-num text-[#E5C158]">10:1 / 5:1</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <p className="text-xs text-[#9BB5AA] border-t border-white/10 pt-3">
-            Table configurée · Sabot de {deckCount} jeu{deckCount > 1 ? 'x' : ''} · Mise minimale {minBet} jetons
+            Sabot de {settings.deckCount} jeu{settings.deckCount > 1 ? 'x' : ''} · Mise min {settings.minBet} jetons ·{' '}
+            {settings.allowSideBets ? 'Side Bets actifs' : 'Sans Side Bets'}
           </p>
         </div>
 

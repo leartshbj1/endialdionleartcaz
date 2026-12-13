@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil joueur persistant et statistiques cumulées au Salon 21.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "triangleMember": {
+          "type": "string",
+          "enum": ["Leart", "Endi", "Aldion", "Autre"]
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "roundsPlayed": {
+          "type": "integer"
+        },
+        "handsPlayed": {
+          "type": "integer"
+        },
+        "handsWon": {
+          "type": "integer"
+        },
+        "blackjacks": {
+          "type": "integer"
+        },
+        "busts": {
+          "type": "integer"
+        },
+        "surrenders": {
+          "type": "integer"
+        },
+        "sideBetsWon": {
+          "type": "integer"
+        },
+        "totalWagered": {
+          "type": "integer"
+        },
+        "totalPayout": {
+          "type": "integer"
+        },
+        "netProfit": {
+          "type": "integer"
+        },
+        "currentStreak": {
+          "type": "integer"
+        },
+        "bestStreak": {
+          "type": "integer"
+        },
+        "biggestWin": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "triangleMember",
+        "city",
+        "roundsPlayed",
+        "handsPlayed",
+        "handsWon",
+        "blackjacks",
+        "busts",
+        "surrenders",
+        "sideBetsWon",
+        "totalWagered",
+        "totalPayout",
+        "netProfit",
+        "currentStreak",
+        "bestStreak",
+        "biggestWin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoundHistoryEntry": {
+      "title": "RoundHistoryEntry",
+      "description": "Entrée d'historique d'une manche jouée par l'utilisateur.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "roundNumber": {
+          "type": "integer"
+        },
+        "wagered": {
+          "type": "integer"
+        },
+        "payout": {
+          "type": "integer"
+        },
+        "net": {
+          "type": "integer"
+        },
+        "outcome": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "sideBetSummary": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "roomCode",
+        "roundNumber",
+        "wagered",
+        "payout",
+        "net",
+        "outcome",
+        "sideBetSummary",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil et statistiques persistantes du joueur authentifié."
+    },
+    "/users/{userId}/history/{roundId}": {
+      "schema": { "$ref": "#/entities/RoundHistoryEntry" },
+      "description": "Historique des dernières manches terminées du joueur."
+    }
+  }
+}

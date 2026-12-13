@@ -26,7 +26,8 @@ export type HandOutcome =
   | 'win'
   | 'lose'
   | 'push'
-  | 'bust';
+  | 'bust'
+  | 'surrender';
 
 export interface PlayerHand {
   cards: Card[];
@@ -36,8 +37,33 @@ export interface PlayerHand {
   isBusted: boolean;
   isBlackjack: boolean;
   isSplitHand: boolean;
+  isSurrendered?: boolean;
   outcome: HandOutcome;
   payout: number;
+}
+
+export interface SideBetResult {
+  label: string;
+  multiplier: number;
+  payout: number;
+  won: boolean;
+}
+
+export interface PlayerSideBets {
+  perfectPairsBet: number;
+  twentyOnePlusThreeBet: number;
+  perfectPairsResult?: SideBetResult | null;
+  twentyOnePlusThreeResult?: SideBetResult | null;
+}
+
+export interface PlayerStats {
+  initialBalance: number;
+  totalRebuys: number;
+  handsPlayed: number;
+  handsWon: number;
+  blackjacks: number;
+  sideBetWins: number;
+  sideBetNet: number;
 }
 
 export interface PlayerSeat {
@@ -47,24 +73,43 @@ export interface PlayerSeat {
   balance: number;
   pendingBet: number;
   betConfirmed: boolean;
+  sideBets: PlayerSideBets;
+  insuranceBet: number;
+  insuranceDecision: 'pending' | 'taken' | 'declined';
+  insurancePayout?: number;
+  lastMainBet: number;
+  lastPerfectPairsBet: number;
+  lastTwentyOnePlusThreeBet: number;
   hands: PlayerHand[];
   activeHandIndex: number;
   connected: boolean;
   isHost: boolean;
+  stats: PlayerStats;
 }
+
+export type DealerRule = 'S17' | 'H17';
 
 export interface RoomSettings {
   startingBalance: number;
   minBet: number;
   maxPlayers: number;
   deckCount: number;
+  dealerRule?: DealerRule;
+  allowSurrender?: boolean;
+  allowInsurance?: boolean;
+  allowSideBets?: boolean;
 }
 
-export type RoomPhase = 'betting' | 'player_turns' | 'dealer_turn' | 'settled';
+export type RoomPhase =
+  | 'betting'
+  | 'insurance'
+  | 'player_turns'
+  | 'dealer_turn'
+  | 'settled';
 
 export interface RoomState {
   code: string;
-  settings: RoomSettings;
+  settings: Required<RoomSettings>;
   phase: RoomPhase;
   roundNumber: number;
   players: PlayerSeat[];
@@ -76,6 +121,16 @@ export interface RoomState {
   shoeTotal: number;
   lastActionText: string;
 }
+
+export interface RoomPreview {
+  code: string;
+  settings: Required<RoomSettings>;
+  playerCount: number;
+  phase?: RoomPhase;
+  players: Array<{ name: string; connected: boolean }>;
+}
+
+export type PlayerAction = 'hit' | 'stand' | 'double' | 'split' | 'surrender';
 
 export type ClientMessage =
   | {
@@ -93,6 +148,10 @@ export type ClientMessage =
       customStartingBalance?: number;
     }
   | {
+      type: 'room:preview';
+      code: string;
+    }
+  | {
       type: 'room:leave';
       code: string;
       playerId: string;
@@ -102,6 +161,18 @@ export type ClientMessage =
       code: string;
       playerId: string;
       amount: number;
+    }
+  | {
+      type: 'bet:side';
+      code: string;
+      playerId: string;
+      perfectPairsBet: number;
+      twentyOnePlusThreeBet: number;
+    }
+  | {
+      type: 'bet:rebet';
+      code: string;
+      playerId: string;
     }
   | {
       type: 'bet:confirm';
@@ -114,10 +185,21 @@ export type ClientMessage =
       playerId: string;
     }
   | {
+      type: 'insurance:decide';
+      code: string;
+      playerId: string;
+      take: boolean;
+    }
+  | {
+      type: 'insurance:skip';
+      code: string;
+      playerId: string;
+    }
+  | {
       type: 'turn:action';
       code: string;
       playerId: string;
-      action: 'hit' | 'stand' | 'double' | 'split';
+      action: PlayerAction;
     }
   | {
       type: 'round:next';
@@ -141,6 +223,10 @@ export type ServerMessage =
   | {
       type: 'room:state';
       state: RoomState;
+    }
+  | {
+      type: 'room:preview_result';
+      preview: RoomPreview | null;
     }
   | {
       type: 'room:error';

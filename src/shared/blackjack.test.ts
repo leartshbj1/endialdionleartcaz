@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   canDoubleHand,
   canSplitHand,
+  canSurrenderHand,
   createInitialHand,
   createShoe,
   dealerShouldHit,
   evaluateHand,
+  evaluatePerfectPairs,
+  evaluateTwentyOnePlusThree,
   resolveHandOutcome,
 } from './blackjack';
 import type { Card } from './types';
@@ -62,12 +65,15 @@ test('evaluateHand ignores hidden dealer hole card', () => {
   assert.equal(dealerVisible.isBlackjack, false);
 });
 
-test('canDoubleHand and canSplitHand enforce balance and card constraints', () => {
+test('canDoubleHand, canSplitHand, and canSurrenderHand enforce constraints', () => {
   const pairHand = createInitialHand(50, [card('8'), card('8', 'hearts')]);
   assert.equal(canDoubleHand(pairHand, 50), true);
   assert.equal(canDoubleHand(pairHand, 40), false);
   assert.equal(canSplitHand([pairHand], 0, 50), true);
   assert.equal(canSplitHand([pairHand], 0, 25), false);
+  assert.equal(canSurrenderHand(pairHand, 1, true), true);
+  assert.equal(canSurrenderHand(pairHand, 1, false), false);
+  assert.equal(canSurrenderHand(pairHand, 2, true), false);
 
   const facePair = createInitialHand(50, [card('K'), card('Q', 'diamonds')]);
   assert.equal(canSplitHand([facePair], 0, 100), true);
@@ -76,13 +82,105 @@ test('canDoubleHand and canSplitHand enforce balance and card constraints', () =
   assert.equal(canSplitHand([nonPair], 0, 100), false);
 });
 
-test('dealerShouldHit follows standard stand-on-17 rule', () => {
-  assert.equal(dealerShouldHit([card('10'), card('6')]), true);
-  assert.equal(dealerShouldHit([card('10'), card('7')]), false);
-  assert.equal(dealerShouldHit([card('A'), card('6')]), false);
+test('dealerShouldHit handles S17 and H17 rules accurately', () => {
+  assert.equal(dealerShouldHit([card('10'), card('6')], 'S17'), true);
+  assert.equal(dealerShouldHit([card('10'), card('7')], 'S17'), false);
+  assert.equal(dealerShouldHit([card('A'), card('6')], 'S17'), false);
+  assert.equal(dealerShouldHit([card('A'), card('6')], 'H17'), true);
+  assert.equal(dealerShouldHit([card('10'), card('7')], 'H17'), false);
 });
 
-test('resolveHandOutcome computes 3:2 blackjack, win, push, loss, and bust payouts', () => {
+test('evaluatePerfectPairs scores 25:1, 12:1, 6:1, and misses', () => {
+  const perfect = evaluatePerfectPairs(
+    [card('Q', 'hearts'), card('Q', 'hearts')],
+    10
+  );
+  assert.equal(perfect.won, true);
+  assert.equal(perfect.multiplier, 25);
+  assert.equal(perfect.payout, 260);
+
+  const colored = evaluatePerfectPairs(
+    [card('J', 'hearts'), card('J', 'diamonds')],
+    10
+  );
+  assert.equal(colored.won, true);
+  assert.equal(colored.multiplier, 12);
+  assert.equal(colored.payout, 130);
+
+  const mixed = evaluatePerfectPairs(
+    [card('8', 'spades'), card('8', 'hearts')],
+    10
+  );
+  assert.equal(mixed.won, true);
+  assert.equal(mixed.multiplier, 6);
+  assert.equal(mixed.payout, 70);
+
+  const miss = evaluatePerfectPairs(
+    [card('8', 'spades'), card('9', 'spades')],
+    10
+  );
+  assert.equal(miss.won, false);
+  assert.equal(miss.payout, 0);
+});
+
+test('evaluateTwentyOnePlusThree scores all 5 poker hands and misses', () => {
+  assert.equal(
+    evaluateTwentyOnePlusThree(
+      [card('7', 'clubs'), card('7', 'clubs')],
+      card('7', 'clubs'),
+      10
+    ).multiplier,
+    100
+  );
+
+  assert.equal(
+    evaluateTwentyOnePlusThree(
+      [card('Q', 'hearts'), card('K', 'hearts')],
+      card('A', 'hearts'),
+      10
+    ).multiplier,
+    40
+  );
+
+  assert.equal(
+    evaluateTwentyOnePlusThree(
+      [card('9', 'hearts'), card('9', 'spades')],
+      card('9', 'diamonds'),
+      10
+    ).multiplier,
+    30
+  );
+
+  assert.equal(
+    evaluateTwentyOnePlusThree(
+      [card('2', 'hearts'), card('3', 'spades')],
+      card('A', 'diamonds'),
+      10
+    ).multiplier,
+    10
+  );
+
+  assert.equal(
+    evaluateTwentyOnePlusThree(
+      [card('2', 'clubs'), card('9', 'clubs')],
+      card('K', 'clubs'),
+      10
+    ).multiplier,
+    5
+  );
+
+  // K-A-2 wrap-around is NOT a valid straight
+  assert.equal(
+    evaluateTwentyOnePlusThree(
+      [card('K', 'clubs'), card('A', 'hearts')],
+      card('2', 'spades'),
+      10
+    ).won,
+    false
+  );
+});
+
+test('resolveHandOutcome computes 3:2 blackjack, win, push, loss, bust, and surrender', () => {
   const bjHand = createInitialHand(100, [card('A'), card('K')]);
   assert.deepEqual(resolveHandOutcome(bjHand, 20, false), {
     outcome: 'blackjack',
@@ -115,5 +213,12 @@ test('resolveHandOutcome computes 3:2 blackjack, win, push, loss, and bust payou
   assert.deepEqual(resolveHandOutcome(bustHand, 25, false), {
     outcome: 'bust',
     payout: 0,
+  });
+
+  const surrenderHand = createInitialHand(100, [card('10'), card('6')]);
+  surrenderHand.isSurrendered = true;
+  assert.deepEqual(resolveHandOutcome(surrenderHand, 20, false), {
+    outcome: 'surrender',
+    payout: 50,
   });
 });

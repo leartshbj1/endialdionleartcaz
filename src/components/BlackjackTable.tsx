@@ -7,15 +7,26 @@ import {
   LogOut,
   Pencil,
   RefreshCw,
+  RotateCcw,
+  Shield,
+  Sparkles,
+  User as UserIcon,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import {
   canDoubleHand,
   canSplitHand,
+  canSurrenderHand,
   evaluateHand,
 } from '../shared/blackjack';
-import type { HandOutcome, PlayerSeat, RoomState } from '../shared/types';
+import type {
+  HandOutcome,
+  PlayerAction,
+  PlayerSeat,
+  RoomState,
+} from '../shared/types';
 import { soundFX } from '../utils/sound';
 import { PlayingCard } from './PlayingCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -27,17 +38,23 @@ interface BlackjackTableProps {
   playerId: string;
   error: string | null;
   onClearError: () => void;
+  onOpenUserMenu: () => void;
   onLeave: () => void;
   onUpdateBalance: (amount: number) => void;
   onSetBet: (amount: number) => void;
+  onSetSideBets: (perfectPairsBet: number, twentyOnePlusThreeBet: number) => void;
+  onRebet: () => void;
   onConfirmBet: () => void;
   onDealRound: () => void;
-  onAction: (action: 'hit' | 'stand' | 'double' | 'split') => void;
+  onDecideInsurance: (take: boolean) => void;
+  onSkipInsurance: () => void;
+  onAction: (action: PlayerAction) => void;
   onNextRound: () => void;
   onRebuy: (amount?: number) => void;
 }
 
 const CHIP_VALUES = [10, 25, 50, 100, 500];
+const SIDE_BET_STEPS = [0, 10, 25, 50, 100];
 
 const CHIP_STYLES: Record<number, string> = {
   10: 'bg-[#1E3A8A] border-[#93C5FD] text-white',
@@ -54,22 +71,42 @@ const OUTCOME_LABELS: Record<HandOutcome, { text: string; tone: string }> = {
   push: { text: 'Égalité', tone: 'text-[#D6E3DC]' },
   lose: { text: 'Perdu', tone: 'text-red-300' },
   bust: { text: 'Dépassé 21', tone: 'text-red-300' },
+  surrender: { text: 'Abandon (1/2)', tone: 'text-amber-300' },
 };
+
+function nextSideBetAmount(
+  current: number,
+  maxAllowed: number
+): number {
+  const idx = SIDE_BET_STEPS.indexOf(current);
+  for (let offset = 1; offset <= SIDE_BET_STEPS.length; offset++) {
+    const candidate = SIDE_BET_STEPS[(idx + offset) % SIDE_BET_STEPS.length];
+    if (candidate <= maxAllowed) return candidate;
+  }
+  return 0;
+}
 
 export const BlackjackTable: React.FC<BlackjackTableProps> = ({
   room,
   playerId,
   error,
   onClearError,
+  onOpenUserMenu,
   onLeave,
   onUpdateBalance,
   onSetBet,
+  onSetSideBets,
+  onRebet,
   onConfirmBet,
   onDealRound,
+  onDecideInsurance,
+  onSkipInsurance,
   onAction,
   onNextRound,
   onRebuy,
 }) => {
+  const { user, profile, syncRoundToProfile } = useFirebaseAuth();
+
   const [copied, setCopied] = useState(false);
   const [showInviteBox, setShowInviteBox] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -85,6 +122,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
 
   const prevPhaseRef = useRef(room.phase);
   const prevDealerCountRef = useRef(room.dealerCards.length);
+  const syncedRoundRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (room.dealerCards.length > prevDealerCountRef.current) {
@@ -104,6 +142,24 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
     }
     prevPhaseRef.current = room.phase;
   }, [room.phase, room.dealerCards.length, me]);
+
+  // Persist settled round to Firestore user profile when signed in
+  useEffect(() => {
+    if (
+      room.phase === 'settled' &&
+      me &&
+      me.hands.length > 0 &&
+      user &&
+      profile
+    ) {
+      const key = `${room.code}:${room.roundNumber}`;
+      if (syncedRoundRef.current === key) return;
+      syncedRoundRef.current = key;
+      void syncRoundToProfile(room, me).catch(() => {
+        // Error handler already logs structured info
+      });
+    }
+  }, [me, profile, room, syncRoundToProfile, user]);
 
   const copyInviteLink = async () => {
     try {
@@ -130,20 +186,31 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
   const activeHand =
     me && me.hands[me.activeHandIndex] ? me.hands[me.activeHandIndex] : null;
 
-  const canDouble =
-    Boolean(isMyTurn && me && activeHand && canDoubleHand(activeHand, me.balance));
-  const canSplit =
-    Boolean(
-      isMyTurn &&
-        me &&
-        canSplitHand(me.hands, me.activeHandIndex, me.balance)
-    );
+  const canDouble = Boolean(
+    isMyTurn && me && activeHand && canDoubleHand(activeHand, me.balance)
+  );
+  const canSplit = Boolean(
+    isMyTurn && me && canSplitHand(me.hands, me.activeHandIndex, me.balance)
+  );
+  const canSurrender = Boolean(
+    isMyTurn &&
+      me &&
+      activeHand &&
+      canSurrenderHand(
+        activeHand,
+        me.hands.length,
+        room.settings.allowSurrender
+      )
+  );
 
   const someoneHasBet = room.players.some(
     (p) => p.betConfirmed || p.pendingBet >= room.settings.minBet
   );
 
-  const emptySeatCount = Math.max(0, room.settings.maxPlayers - room.players.length);
+  const emptySeatCount = Math.max(
+    0,
+    room.settings.maxPlayers - room.players.length
+  );
 
   const seatsGridCols =
     room.settings.maxPlayers <= 2
@@ -161,14 +228,51 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
     }
   };
 
+  const mySideTotal = me
+    ? me.sideBets.perfectPairsBet + me.sideBets.twentyOnePlusThreeBet
+    : 0;
+  const myTotalPending = me ? me.pendingBet + mySideTotal : 0;
+
   const handleAddChip = (chip: number) => {
     if (!me || me.betConfirmed) return;
-    const next = Math.min(me.balance, me.pendingBet + chip);
+    const maxMain = Math.max(0, me.balance - mySideTotal);
+    const next = Math.min(maxMain, me.pendingBet + chip);
     if (next !== me.pendingBet) {
       soundFX.playChip();
       onSetBet(next);
     }
   };
+
+  const handleCyclePerfectPairs = () => {
+    if (!me || me.betConfirmed) return;
+    const maxAllowed = Math.max(
+      0,
+      me.balance - me.pendingBet - me.sideBets.twentyOnePlusThreeBet
+    );
+    const nextPP = nextSideBetAmount(me.sideBets.perfectPairsBet, maxAllowed);
+    soundFX.playChip();
+    onSetSideBets(nextPP, me.sideBets.twentyOnePlusThreeBet);
+  };
+
+  const handleCycleTwentyOnePlusThree = () => {
+    if (!me || me.betConfirmed) return;
+    const maxAllowed = Math.max(
+      0,
+      me.balance - me.pendingBet - me.sideBets.perfectPairsBet
+    );
+    const next213 = nextSideBetAmount(
+      me.sideBets.twentyOnePlusThreeBet,
+      maxAllowed
+    );
+    soundFX.playChip();
+    onSetSideBets(me.sideBets.perfectPairsBet, next213);
+  };
+
+  const myInsuranceCost =
+    me && me.hands[0] ? Math.floor(me.hands[0].bet / 2) : 0;
+  const hasDisconnectedPendingInsurance = room.players.some(
+    (p) => p.hands.length > 0 && !p.connected && p.insuranceDecision === 'pending'
+  );
 
   return (
     <div className="relative min-h-dvh w-full flex flex-col justify-between overflow-x-hidden">
@@ -193,22 +297,26 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             <span className="hidden sm:inline font-display font-bold text-[#FFFDF8] whitespace-nowrap">
               Salon 21
             </span>
-            <span className="hidden sm:inline text-[#78968A]" aria-hidden="true">·</span>
+            <span className="hidden sm:inline text-[#78968A]" aria-hidden="true">
+              ·
+            </span>
             <span className="font-mono-num text-[#E5C158] font-bold tracking-wide whitespace-nowrap">
               {room.code}
             </span>
-            <span className="hidden md:inline text-[#78968A]" aria-hidden="true">·</span>
+            <span className="hidden md:inline text-[#78968A]" aria-hidden="true">
+              ·
+            </span>
             <span className="hidden md:inline text-[#B8CCC3] whitespace-nowrap">
-              Manche {room.roundNumber}
+              Manche {room.roundNumber} · {room.settings.dealerRule}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => void copyInviteLink()}
-            className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#144333] hover:bg-[#19533F] border border-[#D4AF37]/35 text-[#FFF8E1] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[36px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-lg bg-[#144333] hover:bg-[#19533F] border border-[#D4AF37]/35 text-[#FFF8E1] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             {copied ? (
               <>
@@ -218,9 +326,23 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             ) : (
               <>
                 <Link2 className="w-3.5 h-3.5 text-[#E5C158]" />
-                <span>Inviter ({room.players.length}/{room.settings.maxPlayers})</span>
+                <span>
+                  Inviter ({room.players.length}/{room.settings.maxPlayers})
+                </span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenUserMenu}
+            aria-label="Ouvrir le menu utilisateur et statistiques"
+            className="min-w-[36px] min-h-[36px] sm:min-h-[40px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#FFF8E1] text-xs font-semibold cursor-pointer whitespace-nowrap"
+          >
+            <UserIcon className="w-4 h-4 text-[#E5C158]" />
+            <span className="hidden md:inline">
+              {user && profile ? profile.displayName : 'Stats'}
+            </span>
           </button>
 
           <PWAInstallButton />
@@ -229,16 +351,20 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Activer le son' : 'Couper le son'}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
+            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
           >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? (
+              <VolumeX className="w-4 h-4" />
+            ) : (
+              <Volume2 className="w-4 h-4" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => setShowRules(true)}
             aria-label="Afficher les règles du jeu"
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
+            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#D6E3DC] cursor-pointer"
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -247,7 +373,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             type="button"
             onClick={onLeave}
             aria-label="Quitter la table"
-            className="min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-red-950/60 hover:border-red-400/40 text-[#D6E3DC] hover:text-red-200 text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] px-2 flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-red-950/60 hover:border-red-400/40 text-[#D6E3DC] hover:text-red-200 text-xs font-medium cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-4 h-4" />
             <span className="hidden md:inline">Quitter</span>
@@ -277,14 +403,14 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
       )}
 
       {/* Main Felt Playfield */}
-      <main className="relative z-10 flex-1 flex flex-col justify-between items-center px-3 sm:px-6 py-3 sm:py-6 gap-3 sm:gap-4 max-w-6xl w-full mx-auto">
+      <main className="relative z-10 flex-1 flex flex-col justify-between items-center px-3 sm:px-6 py-3 sm:py-5 gap-3 sm:gap-4 max-w-6xl w-full mx-auto">
         {/* Dealer Zone */}
         <section
           aria-label="Main du croupier"
-          className="flex flex-col items-center justify-center min-h-[112px] sm:min-h-[154px]"
+          className="flex flex-col items-center justify-center min-h-[108px] sm:min-h-[148px]"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#D6E3DC] mb-2.5">
-            <span>Croupier</span>
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#D6E3DC] mb-2">
+            <span>Croupier ({room.settings.dealerRule})</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-num text-sm font-bold text-[#FFFDF8]">
               {room.dealerCards.length > 0 ? room.dealerTotal : '—'}
@@ -299,7 +425,11 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
           {room.dealerCards.length > 0 ? (
             <div className="flex items-center justify-center">
               {room.dealerCards.map((card, i) => (
-                <PlayingCard key={`dealer-${i}-${card.rank}-${card.suit}`} card={card} index={i} />
+                <PlayingCard
+                  key={`dealer-${i}-${card.rank}-${card.suit}`}
+                  card={card}
+                  index={i}
+                />
               ))}
             </div>
           ) : (
@@ -313,7 +443,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="text-center px-4 py-1.5 text-sm font-medium text-[#F5E6B3]"
+          className="text-center px-4 py-1 text-sm font-medium text-[#F5E6B3]"
         >
           {room.lastActionText}
         </div>
@@ -343,6 +473,8 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             const isSelf = seat.id === playerId;
             const isActive =
               room.phase === 'player_turns' && room.activePlayerId === seat.id;
+            const sessionNet =
+              seat.balance - seat.stats.initialBalance - seat.stats.totalRebuys;
 
             return (
               <article
@@ -372,23 +504,36 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-[#9BB5AA] mt-0.5 flex items-center gap-1.5">
+                    <div className="text-xs text-[#9BB5AA] mt-0.5 flex items-center gap-1.5 flex-wrap">
                       {!seat.connected ? (
                         <span className="text-amber-300">Déconnecté</span>
                       ) : isActive ? (
                         <span className="text-[#E5C158] font-semibold">
                           {isSelf ? 'À votre tour' : 'Joue maintenant'}
                         </span>
+                      ) : room.phase === 'insurance' &&
+                        seat.hands.length > 0 ? (
+                        <span className="text-[#E5C158]">
+                          {seat.insuranceDecision === 'pending'
+                            ? 'Décide assurance...'
+                            : seat.insuranceDecision === 'taken'
+                            ? `Assuré (${seat.insuranceBet})`
+                            : 'Sans assurance'}
+                        </span>
                       ) : room.phase === 'betting' ? (
                         <span>
                           {seat.betConfirmed
-                            ? `Mise validée · ${seat.pendingBet}`
+                            ? `Validée · ${seat.pendingBet}`
                             : seat.pendingBet > 0
-                            ? `Mise en cours · ${seat.pendingBet}`
+                            ? `Mise · ${seat.pendingBet}`
                             : 'Choisit sa mise'}
                         </span>
                       ) : (
-                        <span>Assis à la table</span>
+                        <span>
+                          {seat.stats.handsPlayed > 0
+                            ? `${seat.stats.handsWon}/${seat.stats.handsPlayed} gagnées (${sessionNet >= 0 ? '+' : ''}${sessionNet})`
+                            : 'Assis à la table'}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -462,11 +607,56 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                   </form>
                 )}
 
+                {/* Side bets & insurance status strip */}
+                {(seat.sideBets.perfectPairsBet > 0 ||
+                  seat.sideBets.twentyOnePlusThreeBet > 0 ||
+                  seat.insuranceBet > 0) && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                    {seat.sideBets.perfectPairsBet > 0 && (
+                      <div
+                        className={`rounded-md px-2 py-0.5 border font-mono-num ${
+                          seat.sideBets.perfectPairsResult?.won
+                            ? 'bg-amber-950/60 border-[#D4AF37] text-[#FDE68A]'
+                            : 'bg-black/25 border-white/10 text-[#B8CCC3]'
+                        }`}
+                      >
+                        PP {seat.sideBets.perfectPairsBet}
+                        {seat.sideBets.perfectPairsResult?.won &&
+                          ` · +${seat.sideBets.perfectPairsResult.payout}`}
+                      </div>
+                    )}
+                    {seat.sideBets.twentyOnePlusThreeBet > 0 && (
+                      <div
+                        className={`rounded-md px-2 py-0.5 border font-mono-num ${
+                          seat.sideBets.twentyOnePlusThreeResult?.won
+                            ? 'bg-amber-950/60 border-[#D4AF37] text-[#FDE68A]'
+                            : 'bg-black/25 border-white/10 text-[#B8CCC3]'
+                        }`}
+                      >
+                        21+3 {seat.sideBets.twentyOnePlusThreeBet}
+                        {seat.sideBets.twentyOnePlusThreeResult?.won &&
+                          ` · +${seat.sideBets.twentyOnePlusThreeResult.payout}`}
+                      </div>
+                    )}
+                    {seat.insuranceBet > 0 && (
+                      <div className="rounded-md px-2 py-0.5 border border-[#D4AF37]/40 bg-[#144333]/60 text-[#FDE68A] font-mono-num inline-flex items-center gap-1">
+                        <Shield className="w-3 h-3" />
+                        Assur. {seat.insuranceBet}
+                        {(seat.insurancePayout || 0) > 0 &&
+                          ` · +${seat.insurancePayout}`}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Player Hands */}
-                <div className="mt-4 space-y-3">
+                <div className="mt-3 space-y-2.5">
                   {seat.hands.length > 0 ? (
                     seat.hands.map((hand, handIdx) => {
-                      const evalRes = evaluateHand(hand.cards, hand.isSplitHand);
+                      const evalRes = evaluateHand(
+                        hand.cards,
+                        hand.isSplitHand
+                      );
                       const isCurrentHand =
                         isActive && seat.activeHandIndex === handIdx;
                       const outcomeMeta = OUTCOME_LABELS[hand.outcome];
@@ -487,7 +677,9 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                             </span>
                             <span className="font-mono-num font-bold text-[#FFFDF8]">
                               {evalRes.total}
-                              {evalRes.isSoft && !evalRes.isBlackjack ? ' souple' : ''}
+                              {evalRes.isSoft && !evalRes.isBlackjack
+                                ? ' souple'
+                                : ''}
                             </span>
                           </div>
 
@@ -518,7 +710,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                       );
                     })
                   ) : (
-                    <div className="h-[88px] rounded-xl border border-dashed border-white/12 flex flex-col items-center justify-center text-xs text-[#8DA99D]">
+                    <div className="h-[80px] rounded-xl border border-dashed border-white/12 flex flex-col items-center justify-center text-xs text-[#8DA99D]">
                       {seat.pendingBet > 0 ? (
                         <span className="font-mono-num text-sm font-bold text-[#E5C158]">
                           Mise : {seat.pendingBet} jetons
@@ -537,7 +729,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
           {Array.from({ length: emptySeatCount }).map((_, idx) => (
             <div
               key={`empty-seat-${idx}`}
-              className="rounded-2xl border border-dashed border-[#D4AF37]/25 bg-[#071B15]/45 p-3.5 sm:p-4 flex flex-col items-center justify-center text-center min-h-[104px] sm:min-h-[168px] gap-2"
+              className="rounded-2xl border border-dashed border-[#D4AF37]/25 bg-[#071B15]/45 p-3.5 sm:p-4 flex flex-col items-center justify-center text-center min-h-[100px] sm:min-h-[168px] gap-2"
             >
               <span className="text-sm font-medium text-[#A7BDB3]">
                 Place libre · Le Triangle
@@ -556,73 +748,138 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
       </main>
 
       {/* Bottom Action Dock */}
-      <footer className="sticky bottom-0 z-20 border-t border-[#D4AF37]/25 bg-[#061913]/95 px-3 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <footer className="sticky bottom-0 z-20 border-t border-[#D4AF37]/25 bg-[#061913]/95 px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="max-w-4xl mx-auto">
           {room.phase === 'betting' && me && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+            <div className="space-y-2">
               {!me.betConfirmed ? (
                 <>
-                  <div className="flex items-center justify-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-                    {CHIP_VALUES.map((chip) => {
-                      const disabled = me.balance - me.pendingBet < chip;
-                      return (
-                        <button
-                          key={chip}
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => handleAddChip(chip)}
-                          aria-label={`Ajouter ${chip} jetons`}
-                          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-dashed font-mono-num text-xs font-bold shadow-md transition-transform active:scale-95 disabled:opacity-35 cursor-pointer shrink-0 ${CHIP_STYLES[chip]}`}
-                        >
-                          {chip}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Side Bets + Rebet compact bar */}
+                  {(room.settings.allowSideBets ||
+                    me.lastMainBet >= room.settings.minBet) && (
+                    <div className="flex items-center justify-center gap-2 flex-wrap">
+                      {me.lastMainBet >= room.settings.minBet &&
+                        me.balance >= room.settings.minBet && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFX.playChip();
+                              onRebet();
+                            }}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#144333] hover:bg-[#19533F] border border-[#D4AF37]/40 text-xs font-semibold text-[#FFF8E1] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-[#E5C158]" />
+                            Même mise ({me.lastMainBet})
+                          </button>
+                        )}
 
-                  <div className="flex items-center gap-2 w-full sm:w-auto justify-center">
-                    <button
-                      type="button"
-                      onClick={() => onSetBet(0)}
-                      disabled={me.pendingBet === 0}
-                      className="min-h-[44px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold text-[#D6E3DC] cursor-pointer whitespace-nowrap"
-                    >
-                      Effacer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFX.playChip();
-                        onSetBet(me.balance);
-                      }}
-                      disabled={me.balance < room.settings.minBet}
-                      className="min-h-[44px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold text-[#E5C158] cursor-pointer whitespace-nowrap"
-                    >
-                      Tapis
-                    </button>
-                    <button
-                      type="button"
-                      disabled={me.pendingBet < room.settings.minBet}
-                      onClick={onConfirmBet}
-                      className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[48px] px-4 sm:px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] disabled:opacity-40 text-[#071D15] font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Valider ({me.pendingBet})
-                    </button>
-                    {me.isHost && someoneHasBet && room.players.length > 1 && (
+                      {room.settings.allowSideBets && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleCyclePerfectPairs}
+                            className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                              me.sideBets.perfectPairsBet > 0
+                                ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FDE68A]'
+                                : 'bg-white/5 border-white/12 text-[#D6E3DC] hover:border-[#D4AF37]/50'
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#E5C158]" />
+                            Paire Parfaite :{' '}
+                            <span className="font-mono-num">
+                              {me.sideBets.perfectPairsBet}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleCycleTwentyOnePlusThree}
+                            className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                              me.sideBets.twentyOnePlusThreeBet > 0
+                                ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#FDE68A]'
+                                : 'bg-white/5 border-white/12 text-[#D6E3DC] hover:border-[#D4AF37]/50'
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#E5C158]" />
+                            21+3 :{' '}
+                            <span className="font-mono-num">
+                              {me.sideBets.twentyOnePlusThreeBet}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+                    <div className="flex items-center justify-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+                      {CHIP_VALUES.map((chip) => {
+                        const disabled = me.balance - myTotalPending < chip;
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleAddChip(chip)}
+                            aria-label={`Ajouter ${chip} jetons`}
+                            className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-dashed font-mono-num text-xs font-bold shadow-md transition-transform active:scale-95 disabled:opacity-35 cursor-pointer shrink-0 ${CHIP_STYLES[chip]}`}
+                          >
+                            {chip}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-center">
                       <button
                         type="button"
-                        onClick={onDealRound}
-                        className="min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 rounded-xl border border-[#D4AF37]/40 bg-[#11392B] hover:bg-[#174B39] text-[#FFF8E1] font-semibold text-xs cursor-pointer whitespace-nowrap"
+                        onClick={() => {
+                          onSetBet(0);
+                        }}
+                        disabled={myTotalPending === 0}
+                        className="min-h-[44px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold text-[#D6E3DC] cursor-pointer whitespace-nowrap"
                       >
-                        Distribuer
+                        Effacer
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFX.playChip();
+                          onSetBet(me.balance);
+                        }}
+                        disabled={me.balance < room.settings.minBet}
+                        className="min-h-[44px] px-3 rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-35 text-xs font-semibold text-[#E5C158] cursor-pointer whitespace-nowrap"
+                      >
+                        Tapis
+                      </button>
+                      <button
+                        type="button"
+                        disabled={me.pendingBet < room.settings.minBet}
+                        onClick={onConfirmBet}
+                        className="flex-1 sm:flex-none min-h-[44px] sm:min-h-[48px] px-4 sm:px-6 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] disabled:opacity-40 text-[#071D15] font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Valider ({myTotalPending})
+                      </button>
+                      {me.isHost && someoneHasBet && room.players.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={onDealRound}
+                          className="min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 rounded-xl border border-[#D4AF37]/40 bg-[#11392B] hover:bg-[#174B39] text-[#FFF8E1] font-semibold text-xs cursor-pointer whitespace-nowrap"
+                        >
+                          Distribuer
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : (
                 <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3">
                   <p className="text-sm text-[#D6E3DC]">
-                    Mise validée (<strong className="font-mono-num text-[#E5C158]">{me.pendingBet}</strong>) · En attente des autres joueurs...
+                    Mise validée (
+                    <strong className="font-mono-num text-[#E5C158]">
+                      {myTotalPending}
+                    </strong>
+                    ) · En attente des autres joueurs...
                   </p>
                   <div className="flex items-center gap-2.5">
                     <button
@@ -647,21 +904,71 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
             </div>
           )}
 
+          {room.phase === 'insurance' && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              {me && me.hands.length > 0 && me.insuranceDecision === 'pending' ? (
+                <>
+                  <div className="text-xs sm:text-sm text-[#FFF8E1] flex items-center gap-2 text-center sm:text-left">
+                    <Shield className="w-4 h-4 text-[#E5C158] shrink-0" />
+                    <span>
+                      Le croupier montre un As · Assurance à{' '}
+                      <strong className="font-mono-num text-[#E5C158]">
+                        {myInsuranceCost} jetons
+                      </strong>{' '}
+                      (paie 2:1) ?
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5 w-full sm:w-auto justify-center">
+                    <button
+                      type="button"
+                      onClick={() => onDecideInsurance(true)}
+                      className="flex-1 sm:flex-none min-h-[46px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] font-bold text-xs sm:text-sm cursor-pointer whitespace-nowrap"
+                    >
+                      Assurer ({myInsuranceCost})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDecideInsurance(false)}
+                      className="flex-1 sm:flex-none min-h-[46px] px-5 rounded-xl bg-[#144333] hover:bg-[#1A5641] border border-white/15 text-[#FFFDF8] font-bold text-xs sm:text-sm cursor-pointer whitespace-nowrap"
+                    >
+                      Refuser
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="w-full flex items-center justify-center gap-3 py-1">
+                  <p className="text-sm text-[#D6E3DC]">
+                    En attente de la décision d'assurance des autres joueurs...
+                  </p>
+                  {me?.isHost && hasDisconnectedPendingInsurance && (
+                    <button
+                      type="button"
+                      onClick={onSkipInsurance}
+                      className="min-h-[40px] px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Continuer
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {room.phase === 'player_turns' && (
-            <div className="flex items-center justify-center gap-2.5 flex-wrap">
+            <div className="flex items-center justify-center gap-2 flex-wrap">
               {isMyTurn ? (
                 <>
                   <button
                     type="button"
                     onClick={() => onAction('hit')}
-                    className="min-h-[48px] min-w-[108px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[46px] min-w-[92px] sm:min-w-[108px] px-4 sm:px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E2BF4E] text-[#071D15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Tirer
                   </button>
                   <button
                     type="button"
                     onClick={() => onAction('stand')}
-                    className="min-h-[48px] min-w-[108px] px-5 rounded-xl bg-[#144333] hover:bg-[#1A5641] border border-white/15 text-[#FFFDF8] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[46px] min-w-[92px] sm:min-w-[108px] px-4 sm:px-5 rounded-xl bg-[#144333] hover:bg-[#1A5641] border border-white/15 text-[#FFFDF8] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Rester
                   </button>
@@ -669,7 +976,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                     type="button"
                     disabled={!canDouble}
                     onClick={() => onAction('double')}
-                    className="min-h-[48px] min-w-[108px] px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[46px] min-w-[92px] sm:min-w-[104px] px-3.5 sm:px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Doubler
                   </button>
@@ -677,17 +984,27 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
                     type="button"
                     disabled={!canSplit}
                     onClick={() => onAction('split')}
-                    className="min-h-[48px] min-w-[108px] px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[46px] min-w-[92px] sm:min-w-[104px] px-3.5 sm:px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-[#FFFDF8] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Séparer
                   </button>
+                  {room.settings.allowSurrender && (
+                    <button
+                      type="button"
+                      disabled={!canSurrender}
+                      onClick={() => onAction('surrender')}
+                      className="min-h-[46px] min-w-[92px] sm:min-w-[104px] px-3.5 sm:px-4 rounded-xl bg-white/8 hover:bg-red-950/50 border border-white/10 disabled:opacity-35 text-[#D6E3DC] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Abandon
+                    </button>
+                  )}
                 </>
               ) : (
                 <p className="py-2.5 text-sm text-[#D6E3DC]">
                   En attente de{' '}
                   <strong className="text-[#E5C158]">
-                    {room.players.find((p) => p.id === room.activePlayerId)?.name ||
-                      'un joueur'}
+                    {room.players.find((p) => p.id === room.activePlayerId)
+                      ?.name || 'un joueur'}
                   </strong>
                   ...
                 </p>
@@ -718,8 +1035,7 @@ export const BlackjackTable: React.FC<BlackjackTableProps> = ({
       <RulesModal
         open={showRules}
         onClose={() => setShowRules(false)}
-        minBet={room.settings.minBet}
-        deckCount={room.settings.deckCount}
+        settings={room.settings}
       />
     </div>
   );

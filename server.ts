@@ -4,7 +4,10 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { BlackjackRoomManager } from './src/server/roomManager';
+import {
+  BlackjackRoomManager,
+  dispatchRoomMessage,
+} from './src/server/roomManager';
 import type { ClientMessage, RoomState, ServerMessage } from './src/shared/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -82,18 +85,12 @@ app.get('/api/rooms/:code', (req, res) => {
     res.status(400).json({ error: 'Code de table invalide.' });
     return;
   }
-  const room = roomManager.getRoom(rawCode);
-  if (!room) {
+  const preview = roomManager.getRoomPreview(rawCode);
+  if (!preview) {
     res.status(404).json({ error: 'Table introuvable.' });
     return;
   }
-  res.json({
-    code: room.code,
-    settings: room.settings,
-    playerCount: room.players.length,
-    phase: room.phase,
-    players: room.players.map((p) => ({ name: p.name, connected: p.connected })),
-  });
+  res.json(preview);
 });
 
 async function startServer() {
@@ -160,88 +157,23 @@ async function startServer() {
       }
 
       try {
-        switch (msg.type) {
-          case 'room:create': {
-            if (!msg.playerId || typeof msg.playerId !== 'string') {
-              throw new Error('Identifiant joueur manquant.');
-            }
-            const state = roomManager.createRoom({
-              playerId: msg.playerId,
-              playerName: msg.playerName,
-              settings: msg.settings,
-              customStartingBalance: msg.customStartingBalance,
-            });
-            attachSocketToRoom(ws, state.code, msg.playerId);
-            broadcastRoomState(state);
-            break;
+        const result = dispatchRoomMessage(roomManager, msg);
+        if (result.kind === 'state') {
+          if (msg.type === 'room:create' || msg.type === 'room:join') {
+            attachSocketToRoom(ws, result.state.code, msg.playerId);
           }
-          case 'room:join': {
-            if (!msg.playerId || typeof msg.playerId !== 'string' || !msg.code) {
-              throw new Error('Code de table ou joueur manquant.');
-            }
-            const state = roomManager.joinRoom({
-              code: msg.code,
-              playerId: msg.playerId,
-              playerName: msg.playerName,
-              customStartingBalance: msg.customStartingBalance,
-            });
-            attachSocketToRoom(ws, state.code, msg.playerId);
-            broadcastRoomState(state);
-            break;
+          broadcastRoomState(result.state);
+        } else if (result.kind === 'left') {
+          detachSocketFromRoom(ws);
+          sendMessage(ws, { type: 'room:left' });
+          if (result.updatedState) {
+            broadcastRoomState(result.updatedState);
           }
-          case 'room:leave': {
-            const updated = roomManager.leaveRoom(msg.code, msg.playerId);
-            detachSocketFromRoom(ws);
-            sendMessage(ws, { type: 'room:left' });
-            if (updated) broadcastRoomState(updated);
-            break;
-          }
-          case 'room:update_balance': {
-            const state = roomManager.updateStartingBalance(
-              msg.code,
-              msg.playerId,
-              msg.amount
-            );
-            broadcastRoomState(state);
-            break;
-          }
-          case 'bet:set': {
-            const state = roomManager.setBet(msg.code, msg.playerId, msg.amount);
-            broadcastRoomState(state);
-            break;
-          }
-          case 'bet:confirm': {
-            const state = roomManager.confirmBet(msg.code, msg.playerId);
-            broadcastRoomState(state);
-            break;
-          }
-          case 'round:deal': {
-            const state = roomManager.dealRound(msg.code, msg.playerId);
-            broadcastRoomState(state);
-            break;
-          }
-          case 'turn:action': {
-            const state = roomManager.performAction(
-              msg.code,
-              msg.playerId,
-              msg.action
-            );
-            broadcastRoomState(state);
-            break;
-          }
-          case 'round:next': {
-            const state = roomManager.nextRound(msg.code, msg.playerId);
-            broadcastRoomState(state);
-            break;
-          }
-          case 'player:rebuy': {
-            const state = roomManager.rebuy(msg.code, msg.playerId, msg.amount);
-            broadcastRoomState(state);
-            break;
-          }
-          default: {
-            sendMessage(ws, { type: 'room:error', message: 'Action non reconnue.' });
-          }
+        } else if (result.kind === 'preview') {
+          sendMessage(ws, {
+            type: 'room:preview_result',
+            preview: result.preview,
+          });
         }
       } catch (err) {
         const message =
